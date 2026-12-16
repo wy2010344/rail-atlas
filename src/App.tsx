@@ -1,0 +1,551 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import MapView, { type MapHandle } from './components/MapView';
+import SearchBox from './components/SearchBox';
+import ExplorePanel from './components/ExplorePanel';
+import FilterPanel from './components/FilterPanel';
+import JourneyPanel from './components/JourneyPanel';
+import CustomPanel from './components/CustomPanel';
+import { LineDrawer, StationDrawer, TrainDrawer } from './components/Drawers';
+import {
+  CompassIcon,
+  FilterIcon,
+  LayersIcon,
+  MoonIcon,
+  PanelIcon,
+  SunIcon,
+  TrainIcon,
+} from './components/Icons';
+import { loadDataset, lineStationIds } from './lib/data';
+import type {
+  CustomMarker,
+  CustomOverlay,
+  Dataset,
+  DrawerState,
+  MapFocus,
+  RailLine,
+  Station,
+  TabKey,
+  Theme,
+  TrainClass,
+} from './types';
+
+const PIN_COLORS = ['#ff6b6b', '#ffd43b', '#51cf66', '#38bdf8', '#b197fc', '#ff922b', '#f783ac'];
+const OVERLAY_COLORS = ['#38bdf8', '#f472b6', '#facc15', '#4ade80', '#fb923c', '#a78bfa'];
+
+function lsRead<T>(key: string, fallback: T): T {
+  try {
+    const s = localStorage.getItem(key);
+    return s ? (JSON.parse(s) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function lsWrite(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* quota or private mode: ignore */
+  }
+}
+
+function newId(prefix: string) {
+  return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function eachCoord(geom: any, cb: (lon: number, lat: number) => void) {
+  if (!geom) return;
+  if (geom.type === 'Point') cb(geom.coordinates[0], geom.coordinates[1]);
+  else if (geom.type === 'MultiPoint' || geom.type === 'LineString') for (const c of geom.coordinates) cb(c[0], c[1]);
+  else if (geom.type === 'MultiLineString' || geom.type === 'Polygon')
+    for (const ring of geom.coordinates) for (const c of ring) cb(c[0], c[1]);
+  else if (geom.type === 'MultiPolygon')
+    for (const poly of geom.coordinates) for (const ring of poly) for (const c of ring) cb(c[0], c[1]);
+  else if (geom.type === 'GeometryCollection') for (const g of geom.geometries) eachCoord(g, cb);
+}
+
+const TABS: { key: TabKey; label: string; Icon: (p: { size?: number }) => JSX.Element }[] = [
+  { key: 'explore', label: '探索', Icon: CompassIcon },
+  { key: 'filter', label: '筛选', Icon: FilterIcon },
+  { key: 'journey', label: '行程', Icon: TrainIcon },
+  { key: 'custom', label: '自定义', Icon: LayersIcon },
+];
+
+export default function App() {
+  const [ds, setDs] = useState<Dataset | null>(null);
+  const [load, setLoad] = useState({ msg: '正在准备数据…', pct: 4 });
+  const [loadErr, setLoadErr] = useState('');
+
+  const [theme, setTheme] = useState<Theme>(() => lsRead<Theme>('railmap.theme', 'dark'));
+  const [tab, setTab] = useState<TabKey>('explore');
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => window.innerWidth >= 900);
+  const [drawer, setDrawer] = useState<DrawerState>(null);
+  const [focus, setFocus] = useState<MapFocus>(null);
+
+  const [visibleClasses, setVisibleClasses] = useState<Record<TrainClass, boolean>>({
+    G: true,
+    D: true,
+    C: true,
+    P: true,
+  });
+  const [minDep, setMinDep] = useState(0);
+
+  const [fromIdx, setFromIdx] = useState<number | null>(null);
+  const [toIdx, setToIdx] = useState<number | null>(null);
+
+  const [markers, setMarkers] = useState<CustomMarker[]>(() => lsRead<CustomMarker[]>('railmap.markers', []));
+  const [overlays, setOverlays] = useState<CustomOverlay[]>(() => lsRead<CustomOverlay[]>('railmap.overlays', []));
+  const [addMode, setAddMode] = useState(false);
+  const [toast, setToast] = useState('');
+
+  const mapRef = useRef<MapHandle>(null);
+  const tabContentRef = useRef<HTMLDivElement>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(''), 2800);
+  }, []);
+
+  // ---------- load data ----------
+  useEffect(() => {
+    let alive = true;
+    loadDataset((msg, pct) => {
+      if (alive) setLoad({ msg, pct });
+    })
+      .then((data) => {
+        if (alive) setDs(data);
+      })
+      .catch((e) => {
+        if (alive) setLoadErr(String(e?.message || e));
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // ---------- persistence / theme ----------
+  useEffect(() => {
+    lsWrite('railmap.theme', theme);
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    lsWrite('railmap.markers', markers);
+  }, [markers]);
+
+  useEffect(() => {
+    lsWrite('railmap.overlays', overlays);
+  }, [overlays]);
+
+  // reset tab scroll position when switching tabs
+  useEffect(() => {
+    tabContentRef.current?.scrollTo({ top: 0 });
+  }, [tab]);
+
+  // ---------- keyboard ----------
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+      if (drawer) {
+        setDrawer(null);
+        setFocus(null);
+      } else if (addMode) {
+        setAddMode(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawer, addMode]);
+
+  // ---------- navigation handlers ----------
+  const openStation = useCallback(
+    (stOrId: string | Station, opts?: { fly?: boolean }) => {
+      if (!ds) return;
+      const st = typeof stOrId === 'string' ? ds.stationById.get(stOrId) : stOrId;
+      if (!st) return;
+      setDrawer({ kind: 'station', id: st.id });
+      setFocus(null);
+      setAddMode(false);
+      if (opts?.fly !== false) mapRef.current?.flyToStation(st);
+    },
+    [ds],
+  );
+
+  const openTrain = useCallback(
+    (tripIdx: number) => {
+      if (!ds || !ds.trips[tripIdx]) return;
+      setDrawer({ kind: 'train', tripIdx });
+      setFocus({ kind: 'train', tripIdx });
+      setAddMode(false);
+    },
+    [ds],
+  );
+
+  const openLine = useCallback(
+    (name: string) => {
+      if (!ds) return;
+      const line: RailLine | undefined = ds.lines.find((l) => l.name === name);
+      if (!line) return;
+      setDrawer({ kind: 'line', name });
+      setFocus({ kind: 'line', name, stationIds: lineStationIds(ds, line) });
+      setAddMode(false);
+    },
+    [ds],
+  );
+
+  const closeDrawer = useCallback(() => {
+    setDrawer(null);
+    setFocus(null);
+  }, []);
+
+  // ---------- custom markers ----------
+  const addMarkerAt = useCallback(
+    (lon: number, lat: number, name?: string) => {
+      const id = newId('m');
+      setMarkers((prev) => [
+        ...prev,
+        {
+          id,
+          name: name || `标记 ${prev.length + 1}`,
+          note: '',
+          lon: Number(lon.toFixed(5)),
+          lat: Number(lat.toFixed(5)),
+          color: PIN_COLORS[prev.length % PIN_COLORS.length],
+        },
+      ]);
+      setAddMode(false);
+      showToast(name ? `已把「${name}」加入图钉标记` : '已添加图钉，可在「自定义」中改名或改色');
+    },
+    [showToast],
+  );
+
+  const handleMapAddMarker = useCallback(
+    (lon: number, lat: number) => addMarkerAt(lon, lat),
+    [addMarkerAt],
+  );
+
+  const updateMarker = useCallback((id: string, patch: Partial<CustomMarker>) => {
+    setMarkers((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  }, []);
+
+  const removeMarker = useCallback((id: string) => {
+    setMarkers((prev) => prev.filter((m) => m.id !== id));
+  }, []);
+
+  const moveMarker = useCallback((id: string, lon: number, lat: number) => {
+    setMarkers((prev) => prev.map((m) => (m.id === id ? { ...m, lon: Number(lon.toFixed(5)), lat: Number(lat.toFixed(5)) } : m)));
+  }, []);
+
+  const focusMarker = useCallback((mk: CustomMarker) => {
+    mapRef.current?.flyTo(mk.lon, mk.lat, 10.5);
+  }, []);
+
+  const handleSelectMarker = useCallback(
+    (id: string) => {
+      setSidebarOpen(true);
+      setTab('custom');
+      setAddMode(false);
+      const mk = markers.find((m) => m.id === id);
+      if (mk) mapRef.current?.flyTo(mk.lon, mk.lat, 10.5);
+    },
+    [markers],
+  );
+
+  // ---------- custom overlays ----------
+  const addOverlay = useCallback(
+    (input: { name: string; data: GeoJSON.FeatureCollection; features: number }) => {
+      const id = newId('o');
+      setOverlays((prev) => [
+        ...prev,
+        {
+          id,
+          name: input.name,
+          color: OVERLAY_COLORS[prev.length % OVERLAY_COLORS.length],
+          visible: true,
+          features: input.features,
+          data: input.data,
+          createdAt: Date.now(),
+        },
+      ]);
+      showToast(`已导入图层「${input.name}」（${input.features} 个要素）`);
+    },
+    [showToast],
+  );
+
+  const updateOverlay = useCallback((id: string, patch: Partial<CustomOverlay>) => {
+    setOverlays((prev) => prev.map((o) => (o.id === id ? { ...o, ...patch } : o)));
+  }, []);
+
+  const removeOverlay = useCallback((id: string) => {
+    setOverlays((prev) => prev.filter((o) => o.id !== id));
+  }, []);
+
+  const focusOverlay = useCallback((ov: CustomOverlay) => {
+    let minLon = 180,
+      maxLon = -180,
+      minLat = 90,
+      maxLat = -90,
+      n = 0;
+    for (const f of ov.data.features || []) {
+      eachCoord((f as any).geometry, (lon, lat) => {
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
+        minLon = Math.min(minLon, lon);
+        maxLon = Math.max(maxLon, lon);
+        minLat = Math.min(minLat, lat);
+        maxLat = Math.max(maxLat, lat);
+        n++;
+      });
+    }
+    if (!n) {
+      showToast('该图层没有可定位的坐标');
+      return;
+    }
+    if (maxLon - minLon < 0.01 && maxLat - minLat < 0.01) {
+      mapRef.current?.flyTo(minLon, minLat, 11);
+    } else {
+      mapRef.current?.fitBounds([minLon, minLat, maxLon, maxLat]);
+    }
+  }, [showToast]);
+
+  // ---------- journey shortcuts ----------
+  const setStationAsEndpoint = useCallback(
+    (st: Station, which: 'from' | 'to') => {
+      if (st.idx < 0) {
+        showToast('该站不在时刻表索引中');
+        return;
+      }
+      if (which === 'from') setFromIdx(st.idx);
+      else setToIdx(st.idx);
+      setTab('journey');
+      setSidebarOpen(true);
+      setDrawer(null);
+      setFocus(null);
+      setAddMode(false);
+      showToast(`${which === 'from' ? '起点' : '终点'}已设为 ${st.name}`);
+    },
+    [showToast],
+  );
+
+  const toggleClass = (c: TrainClass) => setVisibleClasses((prev) => ({ ...prev, [c]: !prev[c] }));
+
+  const resetFilters = () => {
+    setVisibleClasses({ G: true, D: true, C: true, P: true });
+    setMinDep(0);
+  };
+
+  const drawerEl = useMemo(() => {
+    if (!ds || !drawer) return null;
+    if (drawer.kind === 'station') {
+      const st = ds.stationById.get(drawer.id);
+      if (!st) return null;
+      return (
+        <StationDrawer
+          key={`station-${st.id}`}
+          ds={ds}
+          station={st}
+          onClose={closeDrawer}
+          onOpenTrain={openTrain}
+          onOpenLine={openLine}
+          onSetFrom={(s) => setStationAsEndpoint(s, 'from')}
+          onSetTo={(s) => setStationAsEndpoint(s, 'to')}
+          onAddPin={(s) => addMarkerAt(s.lon, s.lat, s.name)}
+        />
+      );
+    }
+    if (drawer.kind === 'train') {
+      return (
+        <TrainDrawer
+          key={`train-${drawer.tripIdx}`}
+          ds={ds}
+          tripIdx={drawer.tripIdx}
+          onClose={closeDrawer}
+          onOpenStation={(id) => openStation(id)}
+        />
+      );
+    }
+    const line = ds.lines.find((l) => l.name === drawer.name);
+    if (!line) return null;
+    return (
+      <LineDrawer
+        key={`line-${line.name}`}
+        ds={ds}
+        line={line}
+        onClose={closeDrawer}
+        onOpenStation={(id) => openStation(id)}
+        onOpenLine={openLine}
+      />
+    );
+  }, [ds, drawer, closeDrawer, openTrain, openLine, openStation, addMarkerAt, setStationAsEndpoint]);
+
+  // ---------- loading screen ----------
+  if (!ds) {
+    return (
+      <div className={`app theme-${theme} loading-screen`}>
+        <div className="loading-inner">
+          <div className="brand-mark big">
+            <TrainIcon size={26} />
+          </div>
+          <h1>铁道图志</h1>
+          <p className="loading-msg">{loadErr ? '数据加载失败' : load.msg}</p>
+          <div className={`loading-bar ${loadErr ? 'is-error' : ''}`}>
+            <i style={{ width: `${load.pct}%` }} />
+          </div>
+          {loadErr ? (
+            <p className="loading-err">{loadErr}。请确认通过本地服务（npm run dev 或 npm run preview）访问本站。</p>
+          ) : (
+            <p className="loading-note">首次加载会读取约 19MB 的线路与时刻数据，请稍候…</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`app theme-${theme} ${drawerEl ? 'has-drawer' : ''} ${sidebarOpen ? 'has-sidebar' : ''}`}>
+      <MapView
+        ref={mapRef}
+        ds={ds}
+        theme={theme}
+        visibleClasses={visibleClasses}
+        minDep={minDep}
+        focus={focus}
+        markers={markers}
+        overlays={overlays}
+        addMode={addMode}
+        onSelectStation={(id) => openStation(id, { fly: false })}
+        onSelectTrain={openTrain}
+        onAddMarker={handleMapAddMarker}
+        onMoveMarker={moveMarker}
+        onSelectMarker={handleSelectMarker}
+      />
+
+      <header className="topbar">
+        <button
+          className="brand"
+          onClick={() => {
+            setDrawer(null);
+            setFocus(null);
+            mapRef.current?.resetView();
+          }}
+          title="回到全国视图"
+        >
+          <span className="brand-mark">
+            <TrainIcon size={18} />
+          </span>
+          <span className="brand-text">
+            <strong>铁道图志</strong>
+            <span>RAIL ATLAS</span>
+          </span>
+        </button>
+
+        <SearchBox
+          ds={ds}
+          onPickStation={(st) => openStation(st)}
+          onPickTrain={openTrain}
+          onPickLine={(line) => openLine(line.name)}
+        />
+
+        <div className="topbar-actions">
+          <button
+            className="top-btn"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
+          >
+            {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
+            <span className="top-btn-label">{theme === 'dark' ? '浅色' : '深色'}</span>
+          </button>
+          <button
+            className={`top-btn ${sidebarOpen ? 'is-on' : ''}`}
+            onClick={() => setSidebarOpen((v) => !v)}
+            title={sidebarOpen ? '收起侧栏' : '展开侧栏'}
+          >
+            <PanelIcon size={16} />
+            <span className="top-btn-label">面板</span>
+          </button>
+        </div>
+      </header>
+
+      {sidebarOpen && (
+        <aside className="sidebar">
+          <nav className="tabs">
+            {TABS.map(({ key, label, Icon }) => (
+              <button
+                key={key}
+                className={`tab ${tab === key ? 'is-active' : ''}`}
+                onClick={() => setTab(key)}
+              >
+                <Icon size={15} />
+                <span>{label}</span>
+                {key === 'custom' && markers.length + overlays.length > 0 && (
+                  <i className="tab-count">{markers.length + overlays.length}</i>
+                )}
+              </button>
+            ))}
+          </nav>
+          <div className="tab-content" ref={tabContentRef}>
+            {tab === 'explore' && (
+              <ExplorePanel
+                ds={ds}
+                onOpenStation={(st) => openStation(st)}
+                onOpenLine={openLine}
+                onResetView={() => mapRef.current?.resetView()}
+              />
+            )}
+            {tab === 'filter' && (
+              <FilterPanel
+                ds={ds}
+                visibleClasses={visibleClasses}
+                onToggleClass={toggleClass}
+                minDep={minDep}
+                onMinDep={setMinDep}
+                onReset={resetFilters}
+              />
+            )}
+            {tab === 'journey' && (
+              <JourneyPanel
+                ds={ds}
+                fromIdx={fromIdx}
+                toIdx={toIdx}
+                onSetFrom={setFromIdx}
+                onSetTo={setToIdx}
+                onOpenTrain={openTrain}
+              />
+            )}
+            {tab === 'custom' && (
+              <CustomPanel
+                ds={ds}
+                markers={markers}
+                overlays={overlays}
+                addMode={addMode}
+                onToggleAddMode={() => setAddMode((v) => !v)}
+                onRemoveMarker={removeMarker}
+                onUpdateMarker={updateMarker}
+                onFocusMarker={focusMarker}
+                onAddOverlay={addOverlay}
+                onRemoveOverlay={removeOverlay}
+                onUpdateOverlay={updateOverlay}
+                onFocusOverlay={focusOverlay}
+                onToast={showToast}
+              />
+            )}
+          </div>
+        </aside>
+      )}
+
+      {drawerEl}
+
+      {addMode && (
+        <div className="addmode-banner">
+          <span className="addmode-dot" /> 点击地图放置图钉 · Esc 退出
+        </div>
+      )}
+
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}

@@ -1,0 +1,172 @@
+import type { Dataset, TrainClass } from '../types';
+
+export interface Leg {
+  tripIdx: number;
+  no: string;
+  c: TrainClass;
+  fromIdx: number;
+  toIdx: number;
+  fromPos: number;
+  toPos: number;
+  dep: number;
+  arr: number;
+  dur: number;
+}
+
+export interface TransferPlan {
+  leg1: Leg;
+  leg2: Leg;
+  hubIdx: number;
+  wait: number;
+  total: number;
+}
+
+export interface JourneyResult {
+  direct: Leg[];
+  transfers: TransferPlan[];
+}
+
+const MIN_WAIT = 12; // minutes, shortest plausible same-station transfer
+const MAX_WAIT = 360; // minutes, cap transfer waiting
+
+function findAfter(ds: Dataset, depIdx: number, targetIdx: number): Leg[] {
+  const out: Leg[] = [];
+  const entries = ds.departuresByStop.get(depIdx) || [];
+  for (const e of entries) {
+    const trip = ds.trips[e.t];
+    for (let pos = e.pos + 1; pos < trip.st.length; pos++) {
+      const s = trip.st[pos];
+      if (s[0] === targetIdx) {
+        const dep = e.dep;
+        const arr = s[1];
+        out.push({
+          tripIdx: e.t,
+          no: trip.no,
+          c: trip.c,
+          fromIdx: depIdx,
+          toIdx: targetIdx,
+          fromPos: e.pos,
+          toPos: pos,
+          dep,
+          arr,
+          dur: arr - dep,
+        });
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+export function planJourney(ds: Dataset, fromIdx: number, toIdx: number): JourneyResult {
+  if (fromIdx === toIdx || fromIdx == null || toIdx == null) return { direct: [], transfers: [] };
+
+  // ---------- direct ----------
+  const directAll = findAfter(ds, fromIdx, toIdx);
+  directAll.sort((a, b) => a.dep - b.dep || a.dur - b.dur);
+  const seenDirect = new Set<string>();
+  const direct: Leg[] = [];
+  for (const l of directAll) {
+    const key = `${l.no}|${l.dep}|${l.arr}`;
+    if (seenDirect.has(key)) continue;
+    seenDirect.add(key);
+    direct.push(l);
+  }
+
+  // ---------- one transfer ----------
+  // Destinations heading to toIdx: for every trip calling at toIdx, record each earlier stop as a hub candidate.
+  interface Cand {
+    t: number;
+    fromPos: number;
+    dep: number;
+    arr: number; // arrival at destination
+    toPos: number;
+  }
+  const destByHub = new Map<number, Cand[]>();
+  const toEntries = ds.departuresByStop.get(toIdx) || [];
+  for (const eB of toEntries) {
+    const trip = ds.trips[eB.t];
+    for (let i = 0; i < eB.pos; i++) {
+      const hub = trip.st[i][0];
+      if (hub === fromIdx || hub === toIdx) continue;
+      let arr = destByHub.get(hub);
+      if (!arr) {
+        arr = [];
+        destByHub.set(hub, arr);
+      }
+      arr.push({ t: eB.t, fromPos: i, dep: trip.st[i][2], arr: eB.arr, toPos: eB.pos });
+    }
+  }
+  // keep only the earliest few departures per hub to bound the search
+  for (const [hub, arr] of destByHub) {
+    if (arr.length > 14) {
+      arr.sort((a, b) => a.dep - b.dep);
+      // keep a spread across the day, not just early morning
+      const step = arr.length / 14;
+      const thinned: Cand[] = [];
+      for (let i = 0; i < 14; i++) thinned.push(arr[Math.floor(i * step)]);
+      destByHub.set(hub, thinned);
+    }
+  }
+
+  const bestByHub = new Map<number, TransferPlan>();
+  const entriesA = ds.departuresByStop.get(fromIdx) || [];
+  for (const eA of entriesA) {
+    const tripA = ds.trips[eA.t];
+    for (let j = eA.pos + 1; j < tripA.st.length; j++) {
+      const hub = tripA.st[j][0];
+      if (hub === toIdx) continue;
+      const cands = destByHub.get(hub);
+      if (!cands) continue;
+      const arrHub = tripA.st[j][1];
+      const depA = eA.dep;
+      if (arrHub < depA) continue;
+      for (const c2 of cands) {
+        if (c2.t === eA.t) continue;
+        const tripB = ds.trips[c2.t];
+        if (tripB.no === tripA.no) continue;
+        let shift = 0;
+        if (c2.dep < arrHub) shift = 1440;
+        const wait = c2.dep + shift - arrHub;
+        if (wait < MIN_WAIT || wait > MAX_WAIT) continue;
+        const arrB = c2.arr + shift;
+        if (arrB <= arrHub) continue;
+        const total = arrB - depA;
+        const prev = bestByHub.get(hub);
+        if (prev && prev.total <= total) continue;
+        bestByHub.set(hub, {
+          leg1: {
+            tripIdx: eA.t,
+            no: tripA.no,
+            c: tripA.c,
+            fromIdx,
+            toIdx: hub,
+            fromPos: eA.pos,
+            toPos: j,
+            dep: depA,
+            arr: arrHub,
+            dur: arrHub - depA,
+          },
+          leg2: {
+            tripIdx: c2.t,
+            no: tripB.no,
+            c: tripB.c,
+            fromIdx: hub,
+            toIdx,
+            fromPos: c2.fromPos,
+            toPos: c2.toPos,
+            dep: c2.dep,
+            arr: c2.arr,
+            dur: c2.arr - c2.dep,
+          },
+          hubIdx: hub,
+          wait,
+          total,
+        });
+      }
+    }
+  }
+
+  const transfers = Array.from(bestByHub.values()).sort((a, b) => a.total - b.total);
+  return { direct, transfers: transfers.slice(0, 8) };
+}

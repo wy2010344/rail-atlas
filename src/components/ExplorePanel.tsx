@@ -1,0 +1,168 @@
+import { useMemo, useState } from 'react';
+import type { Dataset, Station } from '../types';
+import { CLASS_KEYS, CLASS_META, fmtDate, lineSummary } from '../lib/data';
+import { ArrowRightIcon, SearchIcon, TargetIcon } from './Icons';
+
+interface Props {
+  ds: Dataset;
+  onOpenStation: (st: Station) => void;
+  onOpenLine: (name: string) => void;
+  onResetView: () => void;
+}
+
+export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetView }: Props) {
+  const [lineQ, setLineQ] = useState('');
+  const [prov, setProv] = useState('');
+
+  const hubs = useMemo(() => [...ds.stations].sort((a, b) => b.dep - a.dep).slice(0, 12), [ds]);
+
+  const filteredLines = useMemo(() => {
+    const q = lineQ.trim().toLowerCase();
+    return ds.lines.filter((l) => {
+      if (prov && !(l.provs || []).includes(prov)) return false;
+      if (q && !l.name.toLowerCase().includes(q) && !(l.stations || []).some((s) => s.name.toLowerCase().includes(q)))
+        return false;
+      return true;
+    });
+  }, [ds.lines, lineQ, prov]);
+
+  const shownLines = filteredLines.slice(0, 160);
+
+  return (
+    <div className="panel-body">
+      <div className="hero-card">
+        <div className="hero-kicker">CHINA RAILWAY ATLAS</div>
+        <div className="hero-title">自己的铁路地图</div>
+        <p className="hero-desc">
+          全国铁路线路、车站与图定时刻表，叠加可自定义的标记与图层。点击地图上的线路或车站查看详情。
+        </p>
+        <div className="hero-meta">
+          <span>数据快照 {ds.meta.feed_version}</span>
+          <span>
+            票期 {fmtDate(ds.meta.start)} — {fmtDate(ds.meta.end)}
+          </span>
+        </div>
+      </div>
+
+      <div className="stat-grid">
+        <div className="stat">
+          <div className="stat-num">{ds.meta.stations.toLocaleString()}</div>
+          <div className="stat-lbl">时刻表车站</div>
+        </div>
+        <div className="stat">
+          <div className="stat-num">{ds.meta.trips.toLocaleString()}</div>
+          <div className="stat-lbl">图定车次</div>
+        </div>
+        <div className="stat">
+          <div className="stat-num">{ds.meta.line_catalog.toLocaleString()}</div>
+          <div className="stat-lbl">线路目录</div>
+        </div>
+        <div className="stat">
+          <div className="stat-num">{ds.meta.shapes.toLocaleString()}</div>
+          <div className="stat-lbl">运行径路</div>
+        </div>
+      </div>
+
+      <div className="section-head">
+        <span>图例与车次类型</span>
+        <button className="mini-btn" onClick={onResetView} title="回到全国视图">
+          <TargetIcon size={13} /> 全图
+        </button>
+      </div>
+      <div className="legend-card">
+        {CLASS_KEYS.map((c) => (
+          <div className="legend-row" key={c}>
+            <span className="legend-line" style={{ background: CLASS_META[c].color }} />
+            <span className="legend-name">{CLASS_META[c].long}</span>
+            <span className="legend-count">{ds.meta.classes[c] ?? 0} 班</span>
+          </div>
+        ))}
+        <div className="legend-row">
+          <span className="legend-dot" />
+          <span className="legend-name">车站（圆点越大越繁忙）</span>
+          <span className="legend-count">缩放可显示更多</span>
+        </div>
+        <p className="legend-hint">全国视图只显示高铁与动车线路，放大后普速线、城际线与小站会逐渐出现。</p>
+      </div>
+
+      <div className="section-head">
+        <span>繁忙枢纽</span>
+        <span className="section-sub">按图定班次</span>
+      </div>
+      <div className="hub-list">
+        {hubs.map((st, i) => (
+          <button className="hub-row" key={st.id} onClick={() => onOpenStation(st)}>
+            <span className={`hub-rank ${i < 3 ? 'is-top' : ''}`}>{i + 1}</span>
+            <span className="hub-main">
+              <span className="hub-name">{st.name}</span>
+              <span className="hub-sub">
+                {CLASS_KEYS.filter((c) => st[c.toLowerCase() as 'g' | 'd' | 'c' | 'p'] > 0)
+                  .map((c) => `${CLASS_META[c].label} ${st[c.toLowerCase() as 'g' | 'd' | 'c' | 'p']}`)
+                  .join(' · ') || '—'}
+              </span>
+            </span>
+            <span className="hub-dep">
+              {st.dep}
+              <small> 班</small>
+            </span>
+            <ArrowRightIcon size={13} className="hub-arrow" />
+          </button>
+        ))}
+      </div>
+
+      <div className="section-head">
+        <span>线路目录</span>
+        <span className="section-sub">{ds.meta.line_catalog} 条命名线路</span>
+      </div>
+      <div className="line-tools">
+        <div className="mini-search">
+          <SearchIcon size={14} />
+          <input
+            value={lineQ}
+            onChange={(e) => setLineQ(e.target.value)}
+            placeholder="按线路名或途经车站筛选"
+            spellCheck={false}
+          />
+        </div>
+        <select value={prov} onChange={(e) => setProv(e.target.value)} aria-label="按省份筛选线路">
+          <option value="">全部省份</option>
+          {ds.provinces.map((p) => (
+            <option key={p} value={p}>
+              {p}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="line-list">
+        {shownLines.map((l) => {
+          const sum = lineSummary(l);
+          return (
+            <button className="line-row" key={l.name} onClick={() => onOpenLine(l.name)}>
+              <span className="line-main">
+                <span className="line-name">{l.name}</span>
+                <span className="line-sub">
+                  {sum.first} → {sum.last} · {l.stations.length} 站
+                  {sum.km ? ` · ${sum.km}` : ''}
+                </span>
+              </span>
+              <span className="line-prov">{(l.provs || []).slice(0, 2).join(' ')}</span>
+            </button>
+          );
+        })}
+        {filteredLines.length === 0 && <div className="empty-hint">没有匹配的线路</div>}
+        {filteredLines.length > shownLines.length && (
+          <div className="empty-hint">
+            还有 {filteredLines.length - shownLines.length} 条，输入关键词或选择省份继续缩小范围
+          </div>
+        )}
+      </div>
+
+      <div className="attribution">
+        {ds.meta.attribution.map((a) => (
+          <div key={a}>· {a}</div>
+        ))}
+        <div>· 本工具仅供个人学习与出行参考，不保证数据时效与准确，请以 12306 为准。</div>
+      </div>
+    </div>
+  );
+}

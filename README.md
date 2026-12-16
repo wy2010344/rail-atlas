@@ -1,0 +1,154 @@
+# 铁道图志 · Rail Atlas
+
+用开源技术栈自建的全国铁路交互地图：线路、车站、图定时刻表，加上筛选、行程查询、自定义标记/GeoJSON 图层，以及可切换的深色/浅色界面。
+
+> 灵感来自 [中国铁路地图 cnrail.geogv.org](https://cnrail.geogv.org/)（作者 Kejing Peng，版权 2026）。该站**没有公开源码**（作者 GitHub 无此仓库、前端只有压缩后的单文件且无 source map），所以无法直接 `git clone`。本项目是按“开源栈重做自己的版本”的路线独立实现的：**没有复制原站的任何代码、瓦片或接口**，数据来自开放铁路 GTFS 与 OpenStreetMap，底图来自 OpenFreeMap。
+
+![首页（深色）](docs/screenshots/home-dark.png)
+
+## 功能
+
+- **地图探索**
+  - 全国铁路运行径路按车次类型着色：高铁 G / 动车 D / 城际 C / 普速 Z·T·K，缩放时分级显现
+  - 3,292 座时刻表车站，圆点大小反映繁忙程度，缩放分级显示站名
+  - 点击线路查看对应车次，点击车站查看详情与发车时刻表
+  - 「探索」面板：数据快照、图例、繁忙枢纽 Top 12、759 条命名线路的目录（可按线路名/途经站/省份筛选）
+- **筛选**
+  - 车次类型开关（同时作用于线路、车站与标签）
+  - 车站显示门槛（全部 / ≥40 / ≥110 / ≥200 班每日）
+- **行程查询**
+  - 任意两站之间的图定**直达**车次列表（按出发时间排序，可展开全部）
+  - 自动推荐**一次换乘**方案（同站换乘，比较总用时，展示换乘站、停留时间与两段车次）
+  - 点击任意方案直接在地图上高亮该车次的完整径路与停站，并打开停站时刻表
+- **自定义**
+  - 地图取点添加图钉标记，可改名、改色、写备注、拖拽调整位置
+  - 导入自己的 GeoJSON 图层（点/线/面，WGS84，≤2MB），可开关显示、改色、缩放到图层
+  - 数据保存在浏览器 `localStorage`，支持一键导出 `railmap-custom.json` 备份
+- **界面**
+  - 深色 / 浅色主题一键切换（底图同步切换）
+  - 底图地名只显示中文（已去掉 OpenFreeMap 默认的「拼音 + 中文」双行），车站拼音只在该站详情抽屉与搜索候选中出现
+  - 车站圆点与站名是同一个符号：名字显示不出来时（缩放太小或位置被占），圆点也一起隐藏，不会在连线上留下「虚线」
+  - 精简的浮层布局：顶部搜索 + 左侧四个标签页 + 右侧详情抽屉，可收起侧栏
+  - 移动端适配（窄屏默认收起侧栏、全屏抽屉、整图取景）
+- **搜索**
+  - 一次搜索车站（中文/拼音/英文/电报码）、车次（如 G1）、线路（如 沪昆线、按省份），支持键盘上下选择与回车
+
+| 车次详情（高亮径路 + 停站时刻） | 行程查询 |
+| --- | --- |
+| ![车次详情](docs/screenshots/train-detail.png) | ![行程](docs/screenshots/journey.png) |
+
+| 换乘方案 | 浅色主题 |
+| --- | --- |
+| ![换乘](docs/screenshots/transfers.png) | ![浅色](docs/screenshots/home-light.png) |
+
+| 自定义图层 | 移动端 |
+| --- | --- |
+| ![自定义](docs/screenshots/custom-layer.png) | ![移动端](docs/screenshots/mobile.png) |
+
+## 快速开始
+
+环境：Node.js ≥ 20（本项目用 22 验证），npm；仅在更新数据时需要 Python ≥ 3.11。
+
+```bash
+cd railmap
+npm install
+npm run dev        # 开发预览 http://127.0.0.1:5173
+# 或
+npm run build && npm run preview   # 生产构建后 http://127.0.0.1:4173
+```
+
+> 数据文件在 `public/data/`（约 20MB），必须通过 HTTP 服务访问，不能直接双击 `index.html`。
+> 首次打开会加载约 19MB 的线路与时刻 JSON，底图矢量瓦片来自 `tiles.openfreemap.org`，需要联网。
+
+## 线上部署
+
+本项目已部署到 GitHub Pages：**https://wy2010344.github.io/rail-atlas/**
+
+`.github/workflows/deploy.yml` 会在每次推送到 `main` 分支后自动构建并发布。构建使用相对路径（`vite.config.ts` 中的 `base: './'`），所以在本地根目录和 Pages 子路径下都能正常读取数据文件。若想改成自定义域名或个人主页地址，只需调整仓库名 / `base` 并重新推送。
+
+## 更新数据
+
+时刻数据由 [wensimehrp/chinese-railway-gtfs](https://github.com/wensimehrp/chinese-railway-gtfs) 每日发布（CC BY 4.0）。仓库已内置 `20261215` 快照的处理结果，想更新时：
+
+```bash
+npm run data:fetch     # 下载最新 release 的 output_gtfs.zip + lines.json 到 data/raw/
+                       # 默认走 gh-proxy.com 加速；GH_PROXY= npm run data:fetch 可直连 GitHub
+npm run data           # 运行 scripts/build_data.py，重新生成 public/data/*
+npm run build          # 重新构建
+```
+
+`data/raw/output_gtfs.zip`（约 110MB）与 `data/raw/lines.json` 是原始输入，可保留用于离线重建；不需要可删除。
+
+数据管道 `scripts/build_data.py` 做四件事：
+
+1. 解析 GTFS 的车站、车次、停站时刻、开行日历，合成 `stations.geojson`、`trips.json`
+2. 把 327MB、8739 条原始 `shapes.txt` 路径用 Douglas–Peucker（容差 0.004°，约 400m）简化并压缩坐标，得到约 15MB 的 `shapes.geojson`
+3. 解析 `lines.json` 得到 759 条线路的站点/里程/交汇线路目录
+4. 输出 `meta.json` 统计与数据署名
+
+## 目录结构
+
+```
+railmap/
+├─ index.html
+├─ package.json
+├─ vite.config.ts
+├─ public/data/               # 构建产物直接读取的数据（由脚本生成）
+│  ├─ stations.geojson        # 3292 座车站点要素
+│  ├─ shapes.geojson          # 8739 条运行径路（已简化）
+│  ├─ trips.json              # 12101 班车次 + 停站时刻 + 开行日历（紧凑格式）
+│  ├─ lines.json              # 759 条命名线路目录
+│  └─ meta.json               # 快照信息、统计、署名
+├─ scripts/
+│  ├─ build_data.py           # 数据管道
+│  └─ fetch_data.mjs          # 下载最新 GTFS release
+├─ src/
+│  ├─ App.tsx                 # 全局状态、布局、各面板编排
+│  ├─ types.ts                # 领域类型
+│  ├─ styles.css              # 手写主题（CSS 变量 + 组件样式 + 响应式）
+│  ├─ lib/
+│  │  ├─ data.ts              # 数据加载/索引、搜索、格式化、颜色与文案
+│  │  └─ journey.ts           # 直达 + 一次换乘算法
+│  └─ components/
+│     ├─ MapView.tsx          # MapLibre 地图、图层、聚焦、图钉、自定义图层渲染
+│     ├─ SearchBox.tsx        # 顶部统一搜索
+│     ├─ ExplorePanel.tsx     # 探索：统计/图例/枢纽/线路目录
+│     ├─ FilterPanel.tsx      # 筛选
+│     ├─ JourneyPanel.tsx     # 行程查询
+│     ├─ CustomPanel.tsx      # 自定义标记与图层
+│     ├─ Drawers.tsx          # 车站 / 车次 / 线路 三个详情抽屉
+│     └─ Icons.tsx            # 内联 SVG 图标
+└─ data/raw/                  # 原始 GTFS zip 与 lines.json（可删）
+```
+
+## 继续加入自己的东西：常见改动点
+
+| 想改什么 | 位置 |
+| --- | --- |
+| 车次类型颜色、名称、图例文案 | `src/lib/data.ts` → `CLASS_META`；`src/components/MapView.tsx` → `CLASS_COLOR` |
+| 深/浅主题配色、圆角、字号、间距 | `src/styles.css` 顶部 `.theme-dark` / `.theme-light` 的 CSS 变量；组件样式按注释分区 |
+| 底图样式 | `src/components/MapView.tsx` → `THEME_STYLE`（可替换为任意 MapLibre style URL） |
+| 底图地名的语言（中文/双语/纯拼音） | `src/components/MapView.tsx` → `LOCAL_NAME_EXPR` 与 `stripBasemapPinyin()`（在每次样式加载后改写底图 symbol 层的 `text-field`） |
+| 线路/车站图层样式、显示缩放级别 | `src/components/MapView.tsx` → `setupLayers()` 中的 `rail-*`、`station-*` 图层（车站为「圆点图标 + 站名」同一 symbol，图标由 `ensureStationDotImage()` 生成；想让圆点在无站名时也显示，把 `text-optional` 改回 `true`） |
+| 初始视野、聚焦边距 | `src/components/MapView.tsx` → `homeView()`、focus 的 `fitBounds` 内 `pad` |
+| 换乘规则（最短预留、最长等待、结果数） | `src/lib/journey.ts` → `MIN_WAIT`、`MAX_WAIT`、`slice(0, 8)` |
+| 换乘算法（如加入同城异站换乘） | `src/lib/journey.ts` → `planJourney()` |
+| 新增自定义面板/新标签页 | `src/App.tsx` → `TABS` 与 `tab === ...` 分支，新建对应组件 |
+| 自定义标记颜色、图钉样式 | `src/App.tsx` → `PIN_COLORS`；`src/styles.css` → `.rm-pin` |
+| 搜索排序规则 | `src/lib/data.ts` → `stationSearch()`、`searchTrains()`、`searchLines()` |
+
+## 数据与许可
+
+- 列车时刻、停站与车站坐标：**[wensimehrp/chinese-railway-gtfs](https://github.com/wensimehrp/chinese-railway-gtfs)**，**CC BY 4.0**；快照 `20261215`，票期 2026-11-30 至 2027-03-06
+- 车站坐标上游来自 **OpenStreetMap** 贡献者（ODbL，WGS84）
+- 底图：**OpenFreeMap**（OpenMapTiles + OpenStreetMap 数据），深浅两套样式
+- 本项目代码为独立实现，仅用于个人学习与出行参考；不保证数据时效与准确，**实际开行、购票请以铁路 12306 为准**
+
+## 已知限制
+
+- 时刻表是**图定计划**：行程查询不区分各车次的具体开行日期，也不含余票、票价、实时晚点
+- 线路几何是按车次运行径路绘制的简化折线（容差约 400m），不是精确轨道图；同一径路不同车次会重叠
+- 线路目录来自单独的线路资料，少数站名与时刻表站名不一致时，地图只高亮能匹配到坐标的车站（抽屉中会显示实际高亮数量）
+- 自定义标记与 GeoJSON 图层只存在当前浏览器的 `localStorage`（上限约 5MB），换设备/清缓存前请先“导出”
+- 为了控制体积，时刻表未内嵌各日开行标记的逐日过滤；完整开行日历可在 `trips.json` 的 `k` 字段 + `cal` 数组中查到
+- 底图瓦片依赖 `tiles.openfreemap.org` 网络连通；若底图加载慢，铁路线路、车站与所有交互功能仍会正常工作
