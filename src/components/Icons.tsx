@@ -94,6 +94,12 @@ export const UploadIcon = ({ size, className }: P) => (
     <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
   </svg>
 );
+export const InstallIcon = ({ size, className }: P) => (
+  <svg {...base(size)} className={className}>
+    <rect x="6" y="2.5" width="12" height="19" rx="3" />
+    <path d="M12 7v6m0 0-2.4-2.4M12 13l2.4-2.4M9.5 17.5h5" />
+  </svg>
+);
 export const ArrowRightIcon = ({ size, className }: P) => (
   <svg {...base(size)} className={className}>
     <path d="M5 12h14M14 7l5 5-5 5" />

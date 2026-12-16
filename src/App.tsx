@@ -9,6 +9,7 @@ import { LineDrawer, StationDrawer, TrainDrawer } from './components/Drawers';
 import {
   CompassIcon,
   FilterIcon,
+  InstallIcon,
   LayersIcon,
   MoonIcon,
   PanelIcon,
@@ -71,16 +72,40 @@ const TABS: { key: TabKey; label: string; Icon: (p: { size?: number }) => JSX.El
   { key: 'custom', label: '自定义', Icon: LayersIcon },
 ];
 
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+};
+
+function initialTab(): TabKey {
+  const t = new URLSearchParams(window.location.search).get('tab');
+  return t === 'explore' || t === 'filter' || t === 'journey' || t === 'custom' ? t : 'explore';
+}
+
 export default function App() {
   const [ds, setDs] = useState<Dataset | null>(null);
   const [load, setLoad] = useState({ msg: '正在准备数据…', pct: 4 });
   const [loadErr, setLoadErr] = useState('');
 
   const [theme, setTheme] = useState<Theme>(() => lsRead<Theme>('railmap.theme', 'dark'));
-  const [tab, setTab] = useState<TabKey>('explore');
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => window.innerWidth >= 900);
+  const [tab, setTab] = useState<TabKey>(initialTab);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    const shortcut = new URLSearchParams(window.location.search).has('tab');
+    return window.innerWidth >= 900 || shortcut;
+  });
   const [drawer, setDrawer] = useState<DrawerState>(null);
   const [focus, setFocus] = useState<MapFocus>(null);
+
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
+  const [standalone, setStandalone] = useState<boolean>(() => {
+    const iosStandalone = Boolean((navigator as any).standalone);
+    return window.matchMedia('(display-mode: standalone)').matches || iosStandalone;
+  });
+  const isIOS = useMemo(
+    () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1),
+    [],
+  );
+  const canInstall = !standalone && (Boolean(installPrompt) || isIOS);
 
   const [visibleClasses, setVisibleClasses] = useState<Record<TrainClass, boolean>>({
     G: true,
@@ -130,7 +155,57 @@ export default function App() {
     lsWrite('railmap.theme', theme);
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#0b1220' : '#edf0f5');
   }, [theme]);
+
+  // ---------- PWA install ----------
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as InstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setInstallPrompt(null);
+      setStandalone(true);
+      showToast('已添加到主屏幕，可从桌面图标直接打开');
+    };
+    const mq = window.matchMedia('(display-mode: standalone)');
+    const onModeChange = () => {
+      setStandalone(mq.matches || Boolean((navigator as any).standalone));
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    mq.addEventListener?.('change', onModeChange);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+      mq.removeEventListener?.('change', onModeChange);
+    };
+  }, [showToast]);
+
+  const installApp = useCallback(async () => {
+    if (standalone) {
+      showToast('已在主屏幕应用中运行');
+      return;
+    }
+    if (installPrompt) {
+      await installPrompt.prompt();
+      try {
+        const choice = await installPrompt.userChoice;
+        if (choice.outcome === 'accepted') showToast('正在安装到主屏幕…');
+      } catch {
+        /* ignore prompt errors */
+      }
+      setInstallPrompt(null);
+      return;
+    }
+    if (isIOS) {
+      showToast('在浏览器菜单中选「分享」→「添加到主屏幕」');
+    } else {
+      showToast('请在浏览器菜单中选「安装应用」或「添加到主屏幕」');
+    }
+  }, [installPrompt, standalone, isIOS, showToast]);
 
   useEffect(() => {
     lsWrite('railmap.markers', markers);
@@ -171,6 +246,7 @@ export default function App() {
       setDrawer({ kind: 'station', id: st.id });
       setFocus(null);
       setAddMode(false);
+      if (window.innerWidth < 900) setSidebarOpen(false);
       if (opts?.fly !== false) mapRef.current?.flyToStation(st);
     },
     [ds],
@@ -182,6 +258,7 @@ export default function App() {
       setDrawer({ kind: 'train', tripIdx });
       setFocus({ kind: 'train', tripIdx });
       setAddMode(false);
+      if (window.innerWidth < 900) setSidebarOpen(false);
     },
     [ds],
   );
@@ -194,6 +271,7 @@ export default function App() {
       setDrawer({ kind: 'line', name });
       setFocus({ kind: 'line', name, stationIds: lineStationIds(ds, line) });
       setAddMode(false);
+      if (window.innerWidth < 900) setSidebarOpen(false);
     },
     [ds],
   );
@@ -451,6 +529,17 @@ export default function App() {
         />
 
         <div className="topbar-actions">
+          {canInstall && (
+            <button
+              className="top-btn install-btn"
+              onClick={installApp}
+              title={isIOS ? '安装到主屏幕：分享 → 添加到主屏幕' : '安装到主屏幕（PWA）'}
+              aria-label="安装到主屏幕"
+            >
+              <InstallIcon size={16} />
+              <span className="top-btn-label">安装</span>
+            </button>
+          )}
           <button
             className="top-btn"
             onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
@@ -471,7 +560,9 @@ export default function App() {
       </header>
 
       {sidebarOpen && (
-        <aside className="sidebar">
+        <>
+          <button className="sidebar-scrim" aria-label="收起面板" onClick={() => setSidebarOpen(false)} />
+          <aside className="sidebar">
           <nav className="tabs">
             {TABS.map(({ key, label, Icon }) => (
               <button
@@ -534,7 +625,8 @@ export default function App() {
               />
             )}
           </div>
-        </aside>
+          </aside>
+        </>
       )}
 
       {drawerEl}

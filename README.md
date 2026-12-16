@@ -24,12 +24,13 @@
   - 地图取点添加图钉标记，可改名、改色、写备注、拖拽调整位置
   - 导入自己的 GeoJSON 图层（点/线/面，WGS84，≤2MB），可开关显示、改色、缩放到图层
   - 数据保存在浏览器 `localStorage`，支持一键导出 `railmap-custom.json` 备份
-- **界面**
-  - 深色 / 浅色主题一键切换（底图同步切换）
+- **界面与移动端 / PWA**
+  - 深色 / 浅色主题一键切换（底图同步切换，状态栏主题色跟随）
   - 底图地名只显示中文（已去掉 OpenFreeMap 默认的「拼音 + 中文」双行），车站拼音只在该站详情抽屉与搜索候选中出现
   - 车站圆点与站名是同一个符号：名字显示不出来时（缩放太小或位置被占），圆点也一起隐藏，不会在连线上留下「虚线」
   - 精简的浮层布局：顶部搜索 + 左侧四个标签页 + 右侧详情抽屉，可收起侧栏
-  - 移动端适配（窄屏默认收起侧栏、全屏抽屉、整图取景）
+  - 移动端适配：窄屏默认收起侧栏、全屏抽屉、整图取景；适配刘海屏安全区；抽屉关闭按钮吸顶、触控按钮加大；点击侧栏中的车站/线路/车次后自动收起侧栏并打开详情；侧栏外遮罩可点按收起
+  - **可安装为 PWA**：Android Chrome / 桌面 Chrome 顶栏会出现「安装」按钮，iOS Safari 点顶栏安装图标会提示「分享 → 添加到主屏幕」；安装后以独立窗口运行、有主屏图标与快捷方式（行程查询、自定义），并支持离线缓存
 - **搜索**
   - 一次搜索车站（中文/拼音/英文/电报码）、车次（如 G1）、线路（如 沪昆线、按省份），支持键盘上下选择与回车
 
@@ -59,6 +60,17 @@ npm run build && npm run preview   # 生产构建后 http://127.0.0.1:4173
 
 > 数据文件在 `public/data/`（约 20MB），必须通过 HTTP 服务访问，不能直接双击 `index.html`。
 > 首次打开会加载约 19MB 的线路与时刻 JSON，底图矢量瓦片来自 `tiles.openfreemap.org`，需要联网。
+
+## 安装到手机（PWA）与离线
+
+线上版通过 HTTPS 提供，满足 PWA 安装条件（manifest、192/512 图标、Service Worker 均以相对路径部署在仓库子路径下）。
+
+- **Android / 桌面 Chrome / Edge**：打开线上地址，等页面加载完成后，浏览器会触发安装条件；顶栏右侧出现「安装」按钮时点它即可，或在浏览器菜单选「安装应用 / 添加到主屏幕」。
+- **iOS Safari**：点顶栏的安装图标会提示「分享 → 添加到主屏幕」；按提示操作后从主屏图标打开，即可以独立窗口运行。
+  - 主屏快捷方式（长按图标）可直接打开「行程查询」`./?tab=journey` 或「自定义标记」`./?tab=custom`。
+  - 通过 `?tab=...` 打开时，窄屏也会自动展开对应面板。
+- **离线能力**：`public/sw.js` 会缓存应用壳（HTML/JS/CSS/图标/manifest）、全部铁路数据（约 20MB）与已浏览区域的底图样式/字体/精灵/瓦片（瓦片最多 450 张，超出按最早缓存淘汰）。首次联网打开并再加载一次（或安装后从主屏图标打开一次）后，断网仍可查看线路、车站、时刻表与行程查询；底图背景未缓存时会显示为纯色，但铁路线与交互不受影响。
+- **注意**：Service Worker 只在生产构建（`npm run build` / `npm run preview` / 线上）中注册，`npm run dev` 下不启用；更新站点后刷新一次即可让新版本接管，缓存版本号在 `public/sw.js` 顶部 `VERSION`。
 
 ## 线上部署
 
@@ -93,12 +105,16 @@ railmap/
 ├─ index.html
 ├─ package.json
 ├─ vite.config.ts
-├─ public/data/               # 构建产物直接读取的数据（由脚本生成）
-│  ├─ stations.geojson        # 3292 座车站点要素
-│  ├─ shapes.geojson          # 8739 条运行径路（已简化）
-│  ├─ trips.json              # 12101 班车次 + 停站时刻 + 开行日历（紧凑格式）
-│  ├─ lines.json              # 759 条命名线路目录
-│  └─ meta.json               # 快照信息、统计、署名
+├─ public/
+│  ├─ data/                   # 构建产物直接读取的数据（由脚本生成）
+│  │  ├─ stations.geojson     # 3292 座车站点要素
+│  │  ├─ shapes.geojson       # 8739 条运行径路（已简化）
+│  │  ├─ trips.json           # 12101 班车次 + 停站时刻 + 开行日历（紧凑格式）
+│  │  ├─ lines.json           # 759 条命名线路目录
+│  │  └─ meta.json            # 快照信息、统计、署名
+│  ├─ manifest.webmanifest    # PWA 清单（名称、图标、快捷方式）
+│  ├─ sw.js                   # Service Worker：应用壳/数据/底图缓存
+│  └─ icons/                  # 192/512/180/maskable 图标与 SVG 源
 ├─ scripts/
 │  ├─ build_data.py           # 数据管道
 │  └─ fetch_data.mjs          # 下载最新 GTFS release
@@ -136,6 +152,9 @@ railmap/
 | 新增自定义面板/新标签页 | `src/App.tsx` → `TABS` 与 `tab === ...` 分支，新建对应组件 |
 | 自定义标记颜色、图钉样式 | `src/App.tsx` → `PIN_COLORS`；`src/styles.css` → `.rm-pin` |
 | 搜索排序规则 | `src/lib/data.ts` → `stationSearch()`、`searchTrains()`、`searchLines()` |
+| PWA 应用名、主题色、快捷方式 | `public/manifest.webmanifest`；`index.html` 的 `theme-color` 与 Apple meta；主题色动态值在 `src/App.tsx` 的 theme effect |
+| PWA 图标、离线缓存策略/瓦片数量 | `public/icons/`（`icon.svg` 为源，另含 192/512/apple-touch/maskable PNG）、`src/main.tsx` 注册、`public/sw.js`（`VERSION`、`MAX_TILES`、各 `fetch` 分支） |
+| 移动端安全区、触控尺寸、抽屉吸顶 | `src/styles.css` 的 `--safe-*` / `--topbar-h`、`@media (max-width: 900px)` 与 `@media (pointer: coarse)`；窄屏选站后收起侧栏在 `src/App.tsx` 的 `openStation/openTrain/openLine` |
 
 ## 数据与许可
 
@@ -152,3 +171,5 @@ railmap/
 - 自定义标记与 GeoJSON 图层只存在当前浏览器的 `localStorage`（上限约 5MB），换设备/清缓存前请先“导出”
 - 为了控制体积，时刻表未内嵌各日开行标记的逐日过滤；完整开行日历可在 `trips.json` 的 `k` 字段 + `cal` 数组中查到
 - 底图瓦片依赖 `tiles.openfreemap.org` 网络连通；若底图加载慢，铁路线路、车站与所有交互功能仍会正常工作
+- PWA 离线仅在联网访问过之后可用，且底图瓦片只缓存已浏览区域（上限 450 张）；清除站点数据会同时清掉离线缓存与自定义标记，自定义标记请先导出备份
+- Service Worker 的数据缓存采用「先返回缓存、后台更新」：更新数据快照后首次打开可能看到上一版，再刷新一次即更新为最新数据
