@@ -12,7 +12,7 @@ Outputs (public/data/):
   lines.json        line catalog (station lists per named railway line)
   meta.json         feed info & build stats
 """
-import csv, io, json, math, os, re, sys, time, zipfile
+import csv, heapq, io, json, math, os, re, sys, time, zipfile
 from collections import defaultdict, Counter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -118,6 +118,22 @@ def main():
                 s["en"] = r["translation"]
             elif r["language"] == "zh-Latn-pinyin":
                 s["py"] = r["translation"]
+
+    # ---------- curated station coordinate fixes ----------
+    # Upstream coordinates.csv misses a handful of new stations; gen_gtfs fills
+    # them by interpolating neighbours, which produces wrong coordinates
+    # (e.g. 成都龙泉驿 shares 淮口南's coordinates). Override them here.
+    coord_fix_path = os.path.join(ROOT, "scripts", "station_coords.json")
+    if os.path.exists(coord_fix_path):
+        fixes = json.load(open(coord_fix_path, encoding="utf-8")).get("stations", {})
+        n_fix = 0
+        for s in stops.values():
+            f = fixes.get(s["name"])
+            if f:
+                s["lon"] = float(f["lon"])
+                s["lat"] = float(f["lat"])
+                n_fix += 1
+        print("station coordinate overrides applied:", n_fix)
 
     # ---------- routes / trips ----------
     route_name = {}
@@ -231,16 +247,37 @@ def main():
             )
     line_catalog.sort(key=lambda x: x["name"])
 
-    # only keep stations that are actually served by some trip
-    used = [sid for sid in stops if station_dep[sid] > 0]
-    used.sort(key=lambda s: -station_dep[s])
-    sidx = {sid: i for i, sid in enumerate(used)}
+    # only keep stations that are actually served by some trip;
+    # merge duplicate stop_ids that share a station name (upstream carries two
+    # telecodes for a few stations, e.g. 成都东 ICW / WEI, at identical coordinates)
+    name_ids = defaultdict(list)
+    for sid in stops:
+        if station_dep[sid] > 0:
+            name_ids[stops[sid]["name"]].append(sid)
+    rep_of_name = {}
+    agg_dep = {}
+    agg_cls = {}
+    for nm, ids in name_ids.items():
+        rep = max(ids, key=lambda x: station_dep[x])
+        rep_of_name[nm] = rep
+        agg_dep[rep] = sum(station_dep[x] for x in ids)
+        cc = Counter()
+        for x in ids:
+            cc.update(station_cls[x])
+        agg_cls[rep] = cc
+    used = sorted(rep_of_name.values(), key=lambda s: -agg_dep[s])
+    idx_of_rep = {rep: i for i, rep in enumerate(used)}
+    sidx = {}
+    for nm, ids in name_ids.items():
+        for x in ids:
+            sidx[x] = idx_of_rep[rep_of_name[nm]]
+    print("stations:", len(used), "merged duplicate telecodes:", sum(len(v) for v in name_ids.values()) - len(used))
 
     station_feats = []
     for sid in used:
         s = stops[sid]
-        cls_counts = station_cls[sid]
-        dep = station_dep[sid]
+        cls_counts = agg_cls[sid]
+        dep = agg_dep[sid]
         level = 0
         if dep >= 200 or (cls_counts["G"] + cls_counts["D"] + cls_counts["C"]) >= 120:
             level = 0
@@ -297,18 +334,12 @@ def main():
             shapes_pts[cur_id] = cur
     print("shapes parsed:", len(shapes_pts), "in", round(time.time() - t0, 1), "s")
 
-    shape_feats = []
-    kept_pts = 0
+    # ---------- simplify existing shapes ----------
+    shape_simp = {}
     for sid, pts in shapes_pts.items():
         trs = shape_trips.get(sid)
         if not trs or len(pts) < 2:
             continue
-        # A shape can be shared by several train classes (e.g. a conventional train
-        # running over a high-speed corridor). Emit one feature per class so the map
-        # can hide fast classes without losing the conventional path, and vice versa.
-        by_cls = defaultdict(list)
-        for x in trs:
-            by_cls[x["cls"]].append(x)
         simp = rdp(pts, SIMPLIFY_TOL)
         if len(simp) < 2:
             simp = [pts[0], pts[-1]]
@@ -318,8 +349,322 @@ def main():
             p = [round(lon, 4), round(lat, 4)]
             if not coords or coords[-1] != p:
                 coords.append(p)
+        if len(coords) >= 2:
+            shape_simp[sid] = coords
+
+    def dist_km(a, b):
+        return math.hypot((a[0] - b[0]) * 96.0, (a[1] - b[1]) * 111.0)
+
+    def plen(coords):
+        return sum(dist_km(coords[i], coords[i + 1]) for i in range(len(coords) - 1))
+
+    sc = [(stops[s]["lon"], stops[s]["lat"]) for s in used]  # canonical station coords
+
+    # ---------- station-pair edges extracted from existing shapes ----------
+    # Upstream leaves shape_id empty for ~12% of trips (mostly 2026 renumbered
+    # trains and new lines). Reconstruct those paths from the geometry we do have:
+    # build a graph of station-to-station rail segments, snap stations onto it, and
+    # route missing stop pairs along real track. Legs that cannot be routed fall
+    # back to a straight segment between the two stations.
+    edges = {}  # (a, b) a < b -> coords from a to b
+    for sid, coords in shape_simp.items():
+        for tr in shape_trips[sid]:
+            st = [sidx[x[0]] for x in tr["stops"] if x[0] in sidx]
+            if len(st) < 2:
+                continue
+            idxs = []
+            prev = 0
+            n = len(coords)
+            for si in st:
+                s = stops[used[si]]
+                best = 1e18
+                bi = prev
+                for k in range(prev, n):
+                    c = coords[k]
+                    dx = (c[0] - s["lon"]) * 96.0
+                    dy = (c[1] - s["lat"]) * 111.0
+                    d = dx * dx + dy * dy
+                    if d < best:
+                        best = d
+                        bi = k
+                idxs.append(bi)
+                prev = bi
+            for i in range(len(st) - 1):
+                a, b = st[i], st[i + 1]
+                if a == b:
+                    continue
+                ia, ib = idxs[i], idxs[i + 1]
+                if ib <= ia:
+                    continue
+                sub = coords[ia:ib + 1]
+                # some upstream shapes are so coarse that two consecutive stops map to
+                # adjacent vertices hundreds of km apart; do not use those as track
+                if len(sub) == 2 and dist_km(sub[0], sub[1]) > 30.0:
+                    continue
+                if a < b:
+                    key, c2 = (a, b), sub
+                else:
+                    key, c2 = (b, a), sub[::-1]
+                if key not in edges:
+                    edges[key] = c2
+    print("station-pair edges:", len(edges), "t=", round(time.time() - t0, 1))
+
+    # ---------- geometric graph with station snapping ----------
+    CELL = 0.2
+    grid = defaultdict(list)
+    for key, coords in edges.items():
+        for k, (lon, lat) in enumerate(coords):
+            grid[(int(lon // CELL), int(lat // CELL))].append((lon, lat, key, k))
+
+    def snap_point(lon, lat):
+        cx, cy = int(lon // CELL), int(lat // CELL)
+        best = None
+        bd = 1e18
+        for r in range(1, 8):
+            for ix in range(cx - r, cx + r + 1):
+                for iy in range(cy - r, cy + r + 1):
+                    if max(abs(ix - cx), abs(iy - cy)) != r:
+                        continue
+                    for plon, plat, key, k in grid.get((ix, iy), ()):
+                        dx = (plon - lon) * 96.0
+                        dy = (plat - lat) * 111.0
+                        d = dx * dx + dy * dy
+                        if d < bd:
+                            bd = d
+                            best = (key, k)
+            if best is not None and bd < (r * CELL * 96 * 0.8) ** 2:
+                break
+        if best is None:
+            return None
+        key, k = best
+        coords = edges[key]
+        bp = None
+        bd2 = 1e18
+        bseg, bt = 0, 0.0
+        for s in (k - 1, k):
+            if s < 0 or s + 1 >= len(coords):
+                continue
+            p, q = coords[s], coords[s + 1]
+            ax, ay = (p[0] - lon) * 96.0, (p[1] - lat) * 111.0
+            bx, by = (q[0] - lon) * 96.0, (q[1] - lat) * 111.0
+            dx, dy = bx - ax, by - ay
+            den = dx * dx + dy * dy
+            tt = 0.0 if den == 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / den))
+            px, py = lon + (ax + tt * dx) / 96.0, lat + (ay + tt * dy) / 111.0
+            dd = ((px - lon) * 96.0) ** 2 + ((py - lat) * 111.0) ** 2
+            if dd < bd2:
+                bd2 = dd
+                bp = (round(px, 5), round(py, 5))
+                bseg, bt = s, tt
+        return math.sqrt(bd2), key, bseg, bt, bp
+
+    SNAP_MAX = 12.0
+    station_snap = {}
+    edge_snaps = defaultdict(list)
+    for i, (lon, lat) in enumerate(sc):
+        r = snap_point(lon, lat)
+        if not r:
+            continue
+        d, key, seg, tt, P = r
+        if d > SNAP_MAX:
+            continue
+        a, b = key
+        coords = edges[key]
+        cum = [0.0]
+        for k in range(len(coords) - 1):
+            cum.append(cum[-1] + dist_km(coords[k], coords[k + 1]))
+        pos = cum[seg] + tt * (cum[seg + 1] - cum[seg])
+        if pos <= 1e-6 and i != a:
+            station_snap[i] = (d, key, seg, tt, P, a)
+        elif pos >= cum[-1] - 1e-6 and i != b:
+            station_snap[i] = (d, key, seg, tt, P, b)
+        else:
+            station_snap[i] = (d, key, seg, tt, P, None)
+            if i != a and i != b:
+                edge_snaps[key].append((seg, tt, i, P))
+    print("stations snapped to network:", len(station_snap), "of", len(used))
+
+    adj = defaultdict(list)
+
+    def add_edge(u, v, coords):
+        L = plen(coords)
+        adj[u].append((v, L, coords))
+        adj[v].append((u, L, coords[::-1]))
+
+    def cumlen(coords):
+        cum = [0.0]
+        for k in range(len(coords) - 1):
+            cum.append(cum[-1] + dist_km(coords[k], coords[k + 1]))
+        return cum
+
+    def point_at(coords, cum, pos):
+        if pos <= 0:
+            return coords[0]
+        if pos >= cum[-1]:
+            return coords[-1]
+        lo, hi = 0, len(cum) - 1
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if cum[mid] <= pos:
+                lo = mid
+            else:
+                hi = mid
+        seg = cum[lo + 1] - cum[lo]
+        tt = 0.0 if seg == 0 else (pos - cum[lo]) / seg
+        p, q = coords[lo], coords[lo + 1]
+        return (round(p[0] + (q[0] - p[0]) * tt, 5), round(p[1] + (q[1] - p[1]) * tt, 5))
+
+    def sub_poly(coords, cum, p0, p1):
+        out = [point_at(coords, cum, p0)]
+        for k in range(1, len(coords) - 1):
+            if p0 < cum[k] < p1:
+                out.append(tuple(coords[k]))
+        out.append(point_at(coords, cum, p1))
+        res = [out[0]]
+        for p in out[1:]:
+            if p != res[-1]:
+                res.append(p)
+        return res
+
+    for key, coords in edges.items():
+        a, b = key
+        cum = cumlen(coords)
+        items = []
+        for seg, tt, si, P in edge_snaps.get(key, []):
+            pos = cum[seg] + tt * (cum[seg + 1] - cum[seg])
+            items.append((pos, ("S", si)))
+        items.sort()
+        chain = [(0.0, a)] + items + [(cum[-1], b)]
+        for j in range(len(chain) - 1):
+            p0, n0 = chain[j]
+            p1, n1 = chain[j + 1]
+            if p1 - p0 < 1e-9:
+                continue
+            sub = sub_poly(coords, cum, p0, p1)
+            if len(sub) >= 2:
+                add_edge(n0, n1, sub)
+
+    for si, (d, key, seg, tt, P, ep) in station_snap.items():
+        a, b = key
+        if si == a or si == b:
+            continue
+        if ep is not None:
+            if ep != si:
+                add_edge(si, ep, [tuple(sc[si]), P])
+        else:
+            add_edge(si, ("S", si), [tuple(sc[si]), P])
+
+    route_cache = {}
+
+    def route(a, b):
+        ck = (a, b)
+        if ck in route_cache:
+            return route_cache[ck]
+        if a not in adj or b not in adj:
+            route_cache[ck] = None
+            return None
+        cnt = 0
+        pq = [(0.0, cnt, a)]
+        bestd = {a: 0.0}
+        prev = {}
+        found = False
+        while pq:
+            d, _, u = heapq.heappop(pq)
+            if d > bestd.get(u, 1e18):
+                continue
+            if u == b:
+                found = True
+                break
+            for v, L, coords in adj[u]:
+                nd = d + L
+                if nd < bestd.get(v, 1e18) - 1e-9:
+                    bestd[v] = nd
+                    prev[v] = (u, coords)
+                    cnt += 1
+                    heapq.heappush(pq, (nd, cnt, v))
+        if not found:
+            route_cache[ck] = None
+            return None
+        parts = []
+        u = b
+        while u != a:
+            pu, coords = prev[u]
+            parts.append(coords)
+            u = pu
+        parts.reverse()
+        coords = []
+        for seg in parts:
+            for p in seg:
+                if not coords or coords[-1] != p:
+                    coords.append(list(p))
+        route_cache[ck] = (coords, bestd[b])
+        return route_cache[ck]
+
+    # ---------- synthesize shapes for trips lacking one ----------
+    est_shapes = {}
+    n_net = n_straight = n_est_trips = 0
+    for tr in trips.values():
+        if tr["shape"] or len(tr["stops"]) < 2:
+            continue
+        st = [sidx[x[0]] for x in tr["stops"] if x[0] in sidx]
+        if len(st) < 2:
+            continue
+        coords = []
+        for a, b in zip(st, st[1:]):
+            if a == b:
+                continue
+            ca, cb = sc[a], sc[b]
+            straight = dist_km(ca, cb)
+            seg = None
+            r = route(a, b)
+            if r and r[1] <= max(straight * 1.6, straight + 30.0):
+                seg = r[0]
+                n_net += 1
+            else:
+                # no usable track geometry for this leg: fall back to a straight
+                # segment between the two stations (drawn under the train's class)
+                seg = [[ca[0], ca[1]], [cb[0], cb[1]]]
+                n_straight += 1
+            for p in seg:
+                q = [round(float(p[0]), 4), round(float(p[1]), 4)]
+                if not coords or coords[-1] != q:
+                    coords.append(q)
         if len(coords) < 2:
             continue
+        simp = rdp([tuple(p) for p in coords], 0.0015)
+        coords = []
+        for p in simp:
+            q = [round(p[0], 4), round(p[1], 4)]
+            if not coords or coords[-1] != q:
+                coords.append(q)
+        if len(coords) < 2:
+            coords = [[round(sc[st[0]][0], 4), round(sc[st[0]][1], 4)], [round(sc[st[-1]][0], 4), round(sc[st[-1]][1], 4)]]
+        gkey = tuple(map(tuple, coords))
+        if gkey in est_shapes:
+            e = est_shapes[gkey]
+            e[4] += 1
+            if len(e[3]) < 4 and tr["no"] not in e[3]:
+                e[3].append(tr["no"])
+            tr["shape"] = e[0]
+        else:
+            sid = f"est-{len(est_shapes) + 1}"
+            est_shapes[gkey] = [sid, coords, tr["cls"], [tr["no"]], 1]
+            tr["shape"] = sid
+        n_est_trips += 1
+
+    print(f"estimated shapes: {len(est_shapes)} for {n_est_trips} trips (network {n_net} legs, straight {n_straight} legs)")
+
+    # ---------- emit shape features ----------
+    shape_feats = []
+    kept_pts = 0
+    for sid, coords in shape_simp.items():
+        trs = shape_trips[sid]
+        # A shape can be shared by several train classes (e.g. a conventional train
+        # running over a high-speed corridor). Emit one feature per class so the map
+        # can hide fast classes without losing the conventional path, and vice versa.
+        by_cls = defaultdict(list)
+        for x in trs:
+            by_cls[x["cls"]].append(x)
         for cls in sorted(by_cls, key=lambda c: CLS_ORDER[c]):
             group = sorted(by_cls[cls], key=lambda x: -len(x["stops"]))
             nos = []
@@ -339,11 +684,26 @@ def main():
                         "no": group[0]["no"],
                         "nos": ",".join(nos),
                         "n": len(group),
+                        "est": 0,
                     },
                 }
             )
-        if len(shape_feats) % 1500 < 5:
-            print("  simplified", len(shape_feats), "features, pts", kept_pts, "t=", round(time.time() - t0, 1))
+    for gkey, (sid, coords, cls, nos, n) in est_shapes.items():
+        kept_pts += len(coords)
+        shape_feats.append(
+            {
+                "type": "Feature",
+                "geometry": {"type": "LineString", "coordinates": coords},
+                "properties": {
+                    "sid": sid,
+                    "cls": cls,
+                    "no": nos[0],
+                    "nos": ",".join(nos),
+                    "n": n,
+                    "est": 1,
+                },
+            }
+        )
     shapes_fc = {"type": "FeatureCollection", "features": shape_feats}
     json.dump(shapes_fc, open(os.path.join(OUT, "shapes.geojson"), "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
     print("shapes out:", len(shape_feats), "features,", kept_pts, "pts, size",
@@ -406,6 +766,8 @@ def main():
         "built_at": time.strftime("%Y-%m-%d"),
         "stations": len(station_feats),
         "shapes": len(shape_feats),
+        "shapes_est": len(est_shapes),
+        "shapes_est_trips": n_est_trips,
         "shapes_pts": kept_pts,
         "trips": len(out_trips),
         "classes": cls_counter,

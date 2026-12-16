@@ -60,6 +60,8 @@ export interface Meta {
   built_at: string;
   stations: number;
   shapes: number;
+  shapes_est?: number;
+  shapes_est_trips?: number;
   shapes_pts: number;
   trips: number;
   classes: Record<TrainClass, number>;

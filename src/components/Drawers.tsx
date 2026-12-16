@@ -171,7 +171,9 @@ export function TrainDrawer({
           <div className="train-route-main">
             {origin?.name || '—'} <ArrowRightIcon size={14} /> {dest?.name || trip.h || '—'}
           </div>
-          <div className="train-route-sub">图定径路 · {trip.s || '无几何'}</div>
+          <div className="train-route-sub">
+            {trip.s ? (trip.s.startsWith('est-') ? '推算径路 · 依据既有径路网还原' : `图定径路 · ${trip.s}`) : '无几何'}
+          </div>
         </div>
       </div>
       <div className="drawer-tags">
