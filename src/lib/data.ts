@@ -12,7 +12,7 @@ export const CLASS_META: Record<TrainClass, { label: string; long: string; color
   G: { label: '高铁', long: '高速动车 G', color: '#ff5d5d' },
   D: { label: '动车', long: '动车组 D', color: '#ffa53b' },
   C: { label: '城际', long: '城际动车 C', color: '#35c5e8' },
-  P: { label: '普速', long: '普速 Z/T/K（绿皮）', color: '#3bb273' },
+  P: { label: '普速', long: '普速 Z/N/V（绿皮）', color: '#3bb273' },
 };
 
 export const DATA_BASE = `${import.meta.env.BASE_URL}data/`;

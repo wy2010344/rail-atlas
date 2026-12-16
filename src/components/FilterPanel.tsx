@@ -20,7 +20,7 @@ const DEP_LEVELS = [
 ];
 
 const CLASS_HINT: Record<TrainClass, string> = {
-  P: 'Z 直达特快 / T 特快 / K 快速 / 无字母普快，通常最便宜',
+  P: 'Z 快速 / N 特快（原 T）/ V 普速（原 K 与无字母普快），含 S 市郊、Y 旅游',
   C: '城际动车组，短途通勤为主',
   D: '动车组，价格中等',
   G: '高速动车组，最快，通常也最贵',

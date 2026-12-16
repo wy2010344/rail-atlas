@@ -274,16 +274,23 @@ export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, o
           {result.direct.length === 0 ? (
             <div className="empty-hint">两站之间没有图定直达列车，看看下方的换乘方案。</div>
           ) : (
-            <div className="leg-list">
-              {directShown.map((leg) => (
-                <LegRow ds={ds} key={`${leg.tripIdx}-${leg.fromPos}`} leg={leg} onClick={() => onOpenTrain(leg.tripIdx)} />
-              ))}
-              {result.direct.length > 10 && (
-                <button className="ghost-btn" onClick={() => setShowAll((v) => !v)}>
-                  {showAll ? '收起' : `展开全部 ${result.direct.length} 班`}
-                </button>
+            <>
+              {pref === 'cheap' && !result.direct.some((l) => l.c === 'P') && (
+                <div className="empty-hint">
+                  这两站之间没有普速直达。普速列车现在多在同城的普速站发车（例如成都的普速主要在「成都龙泉驿」），可换同城其他车站再查。
+                </div>
               )}
-            </div>
+              <div className="leg-list">
+                {directShown.map((leg) => (
+                  <LegRow ds={ds} key={`${leg.tripIdx}-${leg.fromPos}`} leg={leg} onClick={() => onOpenTrain(leg.tripIdx)} />
+                ))}
+                {result.direct.length > 10 && (
+                  <button className="ghost-btn" onClick={() => setShowAll((v) => !v)}>
+                    {showAll ? '收起' : `展开全部 ${result.direct.length} 班`}
+                  </button>
+                )}
+              </div>
+            </>
           )}
 
           <div className="section-head">
@@ -303,7 +310,7 @@ export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, o
           <div className="note-card">
             <strong>计算口径</strong>
             <p>
-              按 {ds.meta.feed_version} 图定时刻表从出发时间算到到达时间，不区分各车次开行日期；换乘最短预留 12 分钟、最长等待 6 小时，同站换乘。数据不含票价，「普速优先」用车次等级近似价格（普速 Z/T/K → 城际/动车 → 高铁）：直达先列普速再列动车组，换乘优先推荐全程普速的方案。实际开行与票价请以 12306 为准。
+              按 {ds.meta.feed_version} 图定时刻表从出发时间算到到达时间，不区分各车次开行日期；换乘最短预留 12 分钟、最长等待 6 小时，同站换乘。数据不含票价，「普速优先」用车次等级近似价格（普速 Z/N/V（原 Z/T/K）→ 城际/动车 → 高铁）：直达先列普速再列动车组，换乘优先推荐全程普速的方案。实际开行与票价请以 12306 为准。
             </p>
           </div>
         </>
