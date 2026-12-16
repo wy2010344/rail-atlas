@@ -303,15 +303,12 @@ def main():
         trs = shape_trips.get(sid)
         if not trs or len(pts) < 2:
             continue
-        # pick dominant class + a few representative train numbers
-        trs_sorted = sorted(trs, key=lambda x: (CLS_ORDER[x["cls"]], -len(x["stops"])))
-        dom = trs_sorted[0]
-        nos = []
-        for x in trs_sorted:
-            if x["no"] not in nos:
-                nos.append(x["no"])
-            if len(nos) >= 4:
-                break
+        # A shape can be shared by several train classes (e.g. a conventional train
+        # running over a high-speed corridor). Emit one feature per class so the map
+        # can hide fast classes without losing the conventional path, and vice versa.
+        by_cls = defaultdict(list)
+        for x in trs:
+            by_cls[x["cls"]].append(x)
         simp = rdp(pts, SIMPLIFY_TOL)
         if len(simp) < 2:
             simp = [pts[0], pts[-1]]
@@ -323,21 +320,29 @@ def main():
                 coords.append(p)
         if len(coords) < 2:
             continue
-        kept_pts += len(coords)
-        shape_feats.append(
-            {
-                "type": "Feature",
-                "geometry": {"type": "LineString", "coordinates": coords},
-                "properties": {
-                    "sid": sid,
-                    "cls": dom["cls"],
-                    "no": dom["no"],
-                    "nos": ",".join(nos),
-                    "n": len(trs),
-                },
-            }
-        )
-        if len(shape_feats) % 1500 == 0:
+        for cls in sorted(by_cls, key=lambda c: CLS_ORDER[c]):
+            group = sorted(by_cls[cls], key=lambda x: -len(x["stops"]))
+            nos = []
+            for x in group:
+                if x["no"] not in nos:
+                    nos.append(x["no"])
+                if len(nos) >= 4:
+                    break
+            kept_pts += len(coords)
+            shape_feats.append(
+                {
+                    "type": "Feature",
+                    "geometry": {"type": "LineString", "coordinates": coords},
+                    "properties": {
+                        "sid": sid,
+                        "cls": cls,
+                        "no": group[0]["no"],
+                        "nos": ",".join(nos),
+                        "n": len(group),
+                    },
+                }
+            )
+        if len(shape_feats) % 1500 < 5:
             print("  simplified", len(shape_feats), "features, pts", kept_pts, "t=", round(time.time() - t0, 1))
     shapes_fc = {"type": "FeatureCollection", "features": shape_feats}
     json.dump(shapes_fc, open(os.path.join(OUT, "shapes.geojson"), "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))

@@ -1,5 +1,5 @@
 /* 铁道图志 · Rail Atlas — service worker (app shell + data + basemap cache) */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL_CACHE = `rail-atlas-shell-${VERSION}`;
 const DATA_CACHE = `rail-atlas-data-${VERSION}`;
 const BASEMAP_CACHE = `rail-atlas-basemap-${VERSION}`;

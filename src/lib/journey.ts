@@ -1,4 +1,14 @@
 import type { Dataset, TrainClass } from '../types';
+import { CLASS_RANK } from './data';
+
+export type JourneyPref = 'cheap' | 'fast';
+
+/** Price proxy weight: one extra "expensive" leg outweighs any plausible duration saving. */
+const CLASS_PENALTY = 100000;
+
+function legCost(c: TrainClass): number {
+  return CLASS_RANK[c];
+}
 
 export interface Leg {
   tripIdx: number;
@@ -58,12 +68,22 @@ function findAfter(ds: Dataset, depIdx: number, targetIdx: number): Leg[] {
   return out;
 }
 
-export function planJourney(ds: Dataset, fromIdx: number, toIdx: number): JourneyResult {
+export function planJourney(
+  ds: Dataset,
+  fromIdx: number,
+  toIdx: number,
+  pref: JourneyPref = 'cheap',
+): JourneyResult {
   if (fromIdx === toIdx || fromIdx == null || toIdx == null) return { direct: [], transfers: [] };
 
   // ---------- direct ----------
   const directAll = findAfter(ds, fromIdx, toIdx);
-  directAll.sort((a, b) => a.dep - b.dep || a.dur - b.dur);
+  if (pref === 'cheap') {
+    // cheapest class first (P → C → D → G), then by departure time
+    directAll.sort((a, b) => legCost(a.c) - legCost(b.c) || a.dep - b.dep || a.dur - b.dur);
+  } else {
+    directAll.sort((a, b) => a.dep - b.dep || a.dur - b.dur);
+  }
   const seenDirect = new Set<string>();
   const direct: Leg[] = [];
   for (const l of directAll) {
@@ -110,6 +130,9 @@ export function planJourney(ds: Dataset, fromIdx: number, toIdx: number): Journe
   }
 
   const bestByHub = new Map<number, TransferPlan>();
+  const hubScore = new Map<number, number>();
+  const scoreOf = (plan: TransferPlan) =>
+    pref === 'cheap' ? (legCost(plan.leg1.c) + legCost(plan.leg2.c)) * CLASS_PENALTY + plan.total : plan.total;
   const entriesA = ds.departuresByStop.get(fromIdx) || [];
   for (const eA of entriesA) {
     const tripA = ds.trips[eA.t];
@@ -132,9 +155,7 @@ export function planJourney(ds: Dataset, fromIdx: number, toIdx: number): Journe
         const arrB = c2.arr + shift;
         if (arrB <= arrHub) continue;
         const total = arrB - depA;
-        const prev = bestByHub.get(hub);
-        if (prev && prev.total <= total) continue;
-        bestByHub.set(hub, {
+        const plan: TransferPlan = {
           leg1: {
             tripIdx: eA.t,
             no: tripA.no,
@@ -162,11 +183,24 @@ export function planJourney(ds: Dataset, fromIdx: number, toIdx: number): Journe
           hubIdx: hub,
           wait,
           total,
-        });
+        };
+        const score = scoreOf(plan);
+        const prev = hubScore.get(hub);
+        if (prev != null && prev <= score) continue;
+        hubScore.set(hub, score);
+        bestByHub.set(hub, plan);
       }
     }
   }
 
-  const transfers = Array.from(bestByHub.values()).sort((a, b) => a.total - b.total);
+  const transfers = Array.from(bestByHub.values());
+  if (pref === 'cheap') {
+    transfers.sort(
+      (a, b) =>
+        legCost(a.leg1.c) + legCost(a.leg2.c) - (legCost(b.leg1.c) + legCost(b.leg2.c)) || a.total - b.total,
+    );
+  } else {
+    transfers.sort((a, b) => a.total - b.total);
+  }
   return { direct, transfers: transfers.slice(0, 8) };
 }

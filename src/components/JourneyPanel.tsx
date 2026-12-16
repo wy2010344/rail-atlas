@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset, Station } from '../types';
 import { CLASS_META, fmtDuration, fmtTime, stationSearch } from '../lib/data';
-import { planJourney, type JourneyResult, type Leg, type TransferPlan } from '../lib/journey';
+import { planJourney, type JourneyPref, type JourneyResult, type Leg, type TransferPlan } from '../lib/journey';
 import { ArrowRightIcon, CloseIcon, CompassIcon, SearchIcon, SwapIcon } from './Icons';
 
 interface Props {
@@ -134,9 +134,10 @@ function LegRow({ ds, leg, onClick }: { ds: Dataset; leg: Leg; onClick: () => vo
         <span className="leg-time">{fmtTime(leg.arr)}</span>
       </span>
       <span className="leg-meta">
-        <span className="badge" style={{ background: CLASS_META[leg.c].color }}>
+        <span className="badge" style={{ background: CLASS_META[leg.c].color }} title={CLASS_META[leg.c].long}>
           {leg.no}
         </span>
+        <span className="leg-cls">{CLASS_META[leg.c].label}</span>
         <span className="leg-stations">
           {from} → {to}
         </span>
@@ -164,12 +165,13 @@ function TransferCard({ ds, plan, onOpenTrain }: { ds: Dataset; plan: TransferPl
 
 export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, onOpenTrain }: Props) {
   const [pair, setPair] = useState<{ a: number; b: number } | null>(null);
+  const [pref, setPref] = useState<JourneyPref>('cheap');
   const [showAll, setShowAll] = useState(false);
   const [err, setErr] = useState('');
 
   const result: JourneyResult | null = useMemo(
-    () => (pair ? planJourney(ds, pair.a, pair.b) : null),
-    [ds, pair],
+    () => (pair ? planJourney(ds, pair.a, pair.b, pref) : null),
+    [ds, pair, pref],
   );
 
   const fromSt = fromIdx != null ? ds.stationByIdx.get(fromIdx) : null;
@@ -217,6 +219,26 @@ export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, o
           <span className="journey-tag tag-to">终</span>
           <StationPicker ds={ds} value={toIdx} onChange={(v) => { onSetTo(v); setPair(null); }} placeholder="到达车站" />
         </div>
+        <div className="pref-row">
+          <span className="pref-label">排序</span>
+          <div className="pref-seg" role="group" aria-label="方案排序偏好">
+            <button
+              className={`pref-btn ${pref === 'cheap' ? 'is-on' : ''}`}
+              onClick={() => setPref('cheap')}
+              aria-pressed={pref === 'cheap'}
+            >
+              普速优先 · 省钱
+            </button>
+            <button
+              className={`pref-btn ${pref === 'fast' ? 'is-on' : ''}`}
+              onClick={() => setPref('fast')}
+              aria-pressed={pref === 'fast'}
+            >
+              最快优先
+            </button>
+          </div>
+        </div>
+
         <button className="primary-btn" onClick={submit}>
           <CompassIcon size={15} /> 查询方案
         </button>
@@ -281,7 +303,7 @@ export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, o
           <div className="note-card">
             <strong>计算口径</strong>
             <p>
-              按 {ds.meta.feed_version} 图定时刻表从出发时间算到到达时间，不区分各车次开行日期；换乘最短预留 12 分钟、最长等待 6 小时，同站换乘。实际开行与售票请以 12306 为准。
+              按 {ds.meta.feed_version} 图定时刻表从出发时间算到到达时间，不区分各车次开行日期；换乘最短预留 12 分钟、最长等待 6 小时，同站换乘。数据不含票价，「普速优先」用车次等级近似价格（普速 Z/T/K → 城际/动车 → 高铁）：直达先列普速再列动车组，换乘优先推荐全程普速的方案。实际开行与票价请以 12306 为准。
             </p>
           </div>
         </>

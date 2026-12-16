@@ -884,6 +884,32 @@ select {
   color: var(--accent);
   font-weight: 700;
 }
+.preset-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.preset-btn {
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.preset-btn:hover {
+  color: var(--text);
+  background: var(--card-hover);
+}
+.preset-btn.is-on {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
 
 .radio-list {
   display: flex;
@@ -1033,6 +1059,43 @@ select {
 }
 .primary-btn:active {
   transform: translateY(1px);
+}
+.pref-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.pref-label {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--faint);
+}
+.pref-seg {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+}
+.pref-btn {
+  height: 28px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.pref-btn:hover {
+  color: var(--text);
+}
+.pref-btn.is-on {
+  background: var(--panel-solid);
+  color: var(--text);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
 }
 .form-error {
   padding: 0 2px;
@@ -1200,6 +1263,14 @@ select {
   align-items: center;
   gap: 7px;
   min-width: 0;
+}
+.leg-cls {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 10px;
+  color: var(--muted);
 }
 .leg-stations {
   font-size: 11px;
@@ -2179,6 +2250,63 @@ select {
   .app.has-drawer .maplibregl-ctrl-bottom-right {
     opacity: 0;
     pointer-events: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Floating class switcher (map bottom-left)
+   -------------------------------------------------------------------------- */
+
+.class-bar {
+  position: fixed;
+  left: 12px;
+  bottom: calc(16px + var(--safe-bottom));
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bar-bg);
+  backdrop-filter: blur(16px) saturate(1.3);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+}
+.class-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  opacity: 0.62;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+.class-chip:hover {
+  opacity: 0.9;
+  color: var(--text);
+}
+.class-chip.is-on {
+  opacity: 1;
+  color: var(--text);
+  background: var(--card-hover);
+}
+.class-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.class-chip:not(.is-on) .class-dot {
+  opacity: 0.4;
+}
+@media (min-width: 901px) {
+  .app.has-sidebar .class-bar {
+    left: 396px;
   }
 }
 

@@ -16,7 +16,7 @@ import {
   SunIcon,
   TrainIcon,
 } from './components/Icons';
-import { loadDataset, lineStationIds } from './lib/data';
+import { CLASS_META, CLASS_UI_ORDER, loadDataset, lineStationIds } from './lib/data';
 import type {
   CustomMarker,
   CustomOverlay,
@@ -107,10 +107,11 @@ export default function App() {
   );
   const canInstall = !standalone && (Boolean(installPrompt) || isIOS);
 
+  // 普速优先：默认只展示最便宜的普速（绿皮）连通网，高铁/动车/城际按需叠加
   const [visibleClasses, setVisibleClasses] = useState<Record<TrainClass, boolean>>({
-    G: true,
-    D: true,
-    C: true,
+    G: false,
+    D: false,
+    C: false,
     P: true,
   });
   const [minDep, setMinDep] = useState(0);
@@ -412,7 +413,7 @@ export default function App() {
   const toggleClass = (c: TrainClass) => setVisibleClasses((prev) => ({ ...prev, [c]: !prev[c] }));
 
   const resetFilters = () => {
-    setVisibleClasses({ G: true, D: true, C: true, P: true });
+    setVisibleClasses({ G: false, D: false, C: false, P: true });
     setMinDep(0);
   };
 
@@ -501,6 +502,24 @@ export default function App() {
         onMoveMarker={moveMarker}
         onSelectMarker={handleSelectMarker}
       />
+
+      <div className="class-bar" role="group" aria-label="地图显示的车次类型">
+        {CLASS_UI_ORDER.map((c) => {
+          const on = visibleClasses[c];
+          return (
+            <button
+              key={c}
+              className={`class-chip ${on ? 'is-on' : ''}`}
+              onClick={() => toggleClass(c)}
+              aria-pressed={on}
+              title={`${on ? '隐藏' : '显示'}${CLASS_META[c].long}`}
+            >
+              <i className="class-dot" style={{ background: CLASS_META[c].color }} />
+              <span>{CLASS_META[c].label}</span>
+            </button>
+          );
+        })}
+      </div>
 
       <header className="topbar">
         <button
@@ -592,6 +611,7 @@ export default function App() {
                 ds={ds}
                 visibleClasses={visibleClasses}
                 onToggleClass={toggleClass}
+                onSetClasses={setVisibleClasses}
                 minDep={minDep}
                 onMinDep={setMinDep}
                 onReset={resetFilters}

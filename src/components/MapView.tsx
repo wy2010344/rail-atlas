@@ -16,9 +16,10 @@ function homeView(): { center: [number, number]; zoom: number } {
   return { center: hasSidebar ? [93.2, 35.5] : [104.2, 35.6], zoom: 3.55 };
 }
 
+// 普速（绿皮）用绿色且最醒目；动车组用暖/冷色区分，作为按需叠加的补充层
 const CLASS_COLOR: Record<Theme, Record<TrainClass, string>> = {
-  dark: { G: '#ff6259', D: '#ffb454', C: '#3fd0ea', P: '#8296b8' },
-  light: { G: '#d9342b', D: '#e08212', C: '#0e97b5', P: '#5d6f8b' },
+  dark: { G: '#ff6259', D: '#ffb454', C: '#3fd0ea', P: '#5fe08f' },
+  light: { G: '#d9342b', D: '#e08212', C: '#0e97b5', P: '#1e9e63' },
 };
 
 interface Palette {
@@ -254,15 +255,29 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
         map.setFilter(id, visibleRef.current[c] ? ['==', ['get', 'cls'], c] : ['==', ['get', 'cls'], '__none__']);
       }
     }
+    // Station counts follow the currently enabled classes: a station is shown only if
+    // at least one enabled class actually serves it, and the dep threshold uses that count.
+    const parts: any[] = [];
+    for (const c of CLASS_KEYS) {
+      if (visibleRef.current[c]) parts.push(['get', c.toLowerCase()]);
+    }
+    const vdep: any = parts.length === 0 ? 0 : parts.length === 1 ? parts[0] : ['+', ...parts];
     const md = minDepRef.current;
-    if (map.getLayer('station-labels')) {
-      map.setFilter('station-labels', ['all', ['<=', ['get', 'lvl'], 1], ['>=', ['get', 'dep'], md]]);
-    }
-    if (map.getLayer('station-labels-mid')) {
-      map.setFilter('station-labels-mid', ['all', ['==', ['get', 'lvl'], 2], ['>=', ['get', 'dep'], md]]);
-    }
-    if (map.getLayer('station-labels-small')) {
-      map.setFilter('station-labels-small', ['all', ['>=', ['get', 'lvl'], 3], ['>=', ['get', 'dep'], md]]);
+    const filters: Record<string, any> = {
+      'station-labels': ['all', ['<=', ['get', 'lvl'], 1], ['>=', vdep, md], ['>', vdep, 0]],
+      'station-labels-mid': ['all', ['==', ['get', 'lvl'], 2], ['>=', vdep, md], ['>', vdep, 0]],
+      'station-labels-small': ['all', ['>=', ['get', 'lvl'], 3], ['>=', vdep, md], ['>', vdep, 0]],
+    };
+    const sortKey: any = ['-', ['*', ['get', 'lvl'], 100000], vdep];
+    for (const [id, filter] of Object.entries(filters)) {
+      if (map.getLayer(id)) {
+        map.setFilter(id, filter);
+        try {
+          map.setLayoutProperty(id, 'symbol-sort-key', sortKey);
+        } catch {
+          /* ignore if the layout property is unsupported */
+        }
+      }
     }
   };
 
@@ -316,8 +331,11 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     };
 
     // ---- rail lines, one layer per class ----
-    const lineMinZoom: Record<TrainClass, number> = { G: 2.4, D: 2.8, C: 3.4, P: 4.4 };
+    // P (普速) is the base network: visible from the national view and drawn last (on top).
+    // Fast classes appear when enabled and start showing at slightly higher zoom levels.
+    const lineMinZoom: Record<TrainClass, number> = { G: 2.8, D: 3.0, C: 3.4, P: 2.4 };
     for (const c of CLASS_KEYS) {
+      const widths = c === 'P' ? [0.9, 1.4, 2.2, 3.2, 4.4] : [0.65, 1.0, 1.7, 2.7, 3.9];
       add({
         id: `rail-${c}`,
         type: 'line',
@@ -327,22 +345,8 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': colors[c],
-          'line-width': [
-            'interpolate',
-            ['linear'],
-            ['zoom'],
-            3,
-            c === 'G' ? 0.7 : 0.5,
-            5,
-            c === 'G' ? 1.15 : 0.9,
-            8,
-            1.8,
-            11,
-            2.8,
-            14,
-            4,
-          ],
-          'line-opacity': c === 'G' ? 0.92 : c === 'P' ? 0.72 : 0.86,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 3, widths[0], 5, widths[1], 8, widths[2], 11, widths[3], 14, widths[4]],
+          'line-opacity': c === 'P' ? 0.96 : c === 'G' ? 0.8 : 0.78,
         },
       });
     }
@@ -587,8 +591,13 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
       const rail = feats.find((f) => f.layer.id.startsWith('rail-'));
       if (rail) {
         const sid = String(rail.properties?.sid || '');
+        const cls = String(rail.properties?.cls || '');
         const idxs = dsRef.current.tripsByShape.get(sid);
-        if (idxs && idxs.length) cbRef.current.onSelectTrain(idxs[0]);
+        if (idxs && idxs.length) {
+          // open a train of the class whose layer was clicked (e.g. a P train on a P line)
+          const pick = idxs.find((i) => dsRef.current.trips[i].c === cls) ?? idxs[0];
+          cbRef.current.onSelectTrain(pick);
+        }
       }
     });
 

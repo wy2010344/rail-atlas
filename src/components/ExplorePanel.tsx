@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { Dataset, Station } from '../types';
-import { CLASS_KEYS, CLASS_META, fmtDate, lineSummary } from '../lib/data';
+import { CLASS_KEYS, CLASS_META, CLASS_UI_ORDER, fmtDate, lineSummary } from '../lib/data';
 import { ArrowRightIcon, SearchIcon, TargetIcon } from './Icons';
 
 interface Props {
@@ -70,7 +70,7 @@ export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetVie
         </button>
       </div>
       <div className="legend-card">
-        {CLASS_KEYS.map((c) => (
+        {CLASS_UI_ORDER.map((c) => (
           <div className="legend-row" key={c}>
             <span className="legend-line" style={{ background: CLASS_META[c].color }} />
             <span className="legend-name">{CLASS_META[c].long}</span>
@@ -82,7 +82,9 @@ export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetVie
           <span className="legend-name">车站（圆点越大越繁忙）</span>
           <span className="legend-count">缩放可显示更多</span>
         </div>
-        <p className="legend-hint">全国视图只显示高铁与动车线路，放大后普速线、城际线与小站会逐渐出现。</p>
+        <p className="legend-hint">
+          默认只显示最便宜的普速（绿皮）连通网；地图左下角可随时叠加城际、动车、高铁线路，车站与站名也会跟随所开车次类型变化。
+        </p>
       </div>
 
       <div className="section-head">

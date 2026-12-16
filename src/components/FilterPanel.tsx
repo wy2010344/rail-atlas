@@ -1,11 +1,12 @@
 import type { Dataset, TrainClass } from '../types';
-import { CLASS_KEYS, CLASS_META } from '../lib/data';
+import { CLASS_META, CLASS_UI_ORDER } from '../lib/data';
 import { FilterIcon } from './Icons';
 
 interface Props {
   ds: Dataset;
   visibleClasses: Record<TrainClass, boolean>;
   onToggleClass: (c: TrainClass) => void;
+  onSetClasses: (v: Record<TrainClass, boolean>) => void;
   minDep: number;
   onMinDep: (v: number) => void;
   onReset: () => void;
@@ -18,25 +19,65 @@ const DEP_LEVELS = [
   { value: 200, label: '≥ 200 班/日', desc: '仅大型枢纽' },
 ];
 
-export default function FilterPanel({ ds, visibleClasses, onToggleClass, minDep, onMinDep, onReset }: Props) {
-  const shownStations = ds.stations.filter((s) => s.dep >= minDep).length;
-  const allOn = CLASS_KEYS.every((c) => visibleClasses[c]);
+const CLASS_HINT: Record<TrainClass, string> = {
+  P: 'Z 直达特快 / T 特快 / K 快速 / 无字母普快，通常最便宜',
+  C: '城际动车组，短途通勤为主',
+  D: '动车组，价格中等',
+  G: '高速动车组，最快，通常也最贵',
+};
+
+const PRESET_CHEAP: Record<TrainClass, boolean> = { G: false, D: false, C: false, P: true };
+const PRESET_ALL: Record<TrainClass, boolean> = { G: true, D: true, C: true, P: true };
+
+export default function FilterPanel({
+  ds,
+  visibleClasses,
+  onToggleClass,
+  onSetClasses,
+  minDep,
+  onMinDep,
+  onReset,
+}: Props) {
+  const shownStations = ds.stations.filter((s) => {
+    const n = CLASS_UI_ORDER.reduce(
+      (sum, c) => sum + (visibleClasses[c] ? s[c.toLowerCase() as 'g' | 'd' | 'c' | 'p'] : 0),
+      0,
+    );
+    return n > 0 && n >= minDep;
+  }).length;
+  const onCount = CLASS_UI_ORDER.filter((c) => visibleClasses[c]).length;
+  const isCheapPreset = CLASS_UI_ORDER.every((c) => visibleClasses[c] === PRESET_CHEAP[c]);
+  const isAllPreset = CLASS_UI_ORDER.every((c) => visibleClasses[c] === PRESET_ALL[c]);
 
   return (
     <div className="panel-body">
       <div className="panel-title-row">
         <h2 className="panel-title">筛选</h2>
-        <button className="mini-btn" onClick={onReset} disabled={allOn && minDep === 0}>
+        <button className="mini-btn" onClick={onReset} disabled={isCheapPreset && minDep === 0}>
           <FilterIcon size={13} /> 重置
         </button>
       </div>
 
       <div className="section-head">
         <span>车次类型</span>
-        <span className="section-sub">已开启 {CLASS_KEYS.filter((c) => visibleClasses[c]).length} / 4</span>
+        <span className="section-sub">已开启 {onCount} / 4</span>
+      </div>
+      <div className="preset-row">
+        <button
+          className={`preset-btn ${isCheapPreset ? 'is-on' : ''}`}
+          onClick={() => onSetClasses(PRESET_CHEAP)}
+        >
+          普速优先
+        </button>
+        <button
+          className={`preset-btn ${isAllPreset ? 'is-on' : ''}`}
+          onClick={() => onSetClasses(PRESET_ALL)}
+        >
+          全部显示
+        </button>
       </div>
       <div className="chip-grid">
-        {CLASS_KEYS.map((c) => {
+        {CLASS_UI_ORDER.map((c) => {
           const on = visibleClasses[c];
           return (
             <button
@@ -48,7 +89,9 @@ export default function FilterPanel({ ds, visibleClasses, onToggleClass, minDep,
               <span className="chip-dot" style={{ background: CLASS_META[c].color }} />
               <span className="chip-main">
                 <span className="chip-name">{CLASS_META[c].long}</span>
-                <span className="chip-sub">{ds.meta.classes[c] ?? 0} 班图定车次</span>
+                <span className="chip-sub">
+                  {ds.meta.classes[c] ?? 0} 班图定车次 · {CLASS_HINT[c]}
+                </span>
               </span>
               <span className="chip-state">{on ? '显示' : '隐藏'}</span>
             </button>
@@ -79,7 +122,7 @@ export default function FilterPanel({ ds, visibleClasses, onToggleClass, minDep,
       <div className="note-card">
         <strong>小提示</strong>
         <p>
-          在地图上缩放时，普速与城际线路也会按缩放级别逐渐显现；筛选条件会同时作用于线路、车站圆点与站名标签。点击地图上的任意线路，可以查看该径路对应的典型车次。
+          默认只显示普速（绿皮）连通网：普速线路从全国视野就可见，画在最上层；高铁、动车、城际默认隐藏，需要时再打开叠加。车站圆点与站名会跟随当前开启的车次类型变化，只显示有对应车次停靠的车站。
         </p>
       </div>
     </div>
