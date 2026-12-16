@@ -1,6 +1,6 @@
 // Download OSM mainline railway geometry for China via Overpass API and cache it
 // locally. Run manually with `npm run data:osm` when you want fresher data; the
-// build pipeline (build_data.py) reads the merged output to estimate train paths.
+// build pipeline (build_data.mjs) reads the merged output to estimate train paths.
 //
 //   node scripts/fetch_osm.mjs            # download missing cells, then merge
 //   node scripts/fetch_osm.mjs --refresh  # re-download everything
@@ -22,11 +22,12 @@ const REFRESH = process.argv.includes('--refresh');
 // Rough bounding boxes covering mainland China (W,S,E,N). Overlaps are fine:
 // ways are deduplicated by OSM way id when merging.
 const CELLS = [
+  ['northeast-nw', 116, 45, 120, 54],
   ['northeast-n', 119, 43, 135, 54],
-  ['northeast-s', 119, 38, 130, 45],
+  ['northeast-s', 119, 38, 131.5, 45],
   ['north-cent-w', 105, 35, 116, 45],
-  ['north-cent-e', 110, 35, 122, 45],
-  ['east-cent-w', 104, 27, 110, 35],
+  ['north-cent-e', 110, 35, 123.5, 45],
+  ['east-cent-w', 103, 27, 110, 35],
   ['east-cent', 110, 27, 122, 35],
   ['east-coast-nw', 115, 27, 120, 32],
   ['east-coast-ne', 120, 27, 125, 32],
@@ -35,7 +36,7 @@ const CELLS = [
   ['south', 104, 18, 115, 28],
   ['southwest', 97, 21, 106, 29],
   ['xinjiang-n', 73, 36, 90, 50],
-  ['qinghai-tibet', 78, 32, 95, 45],
+  ['qinghai-tibet', 78, 28, 95, 45],
   ['northwest', 90, 32, 105, 45],
 ];
 
@@ -55,7 +56,9 @@ const queryFor = ([, w, s, e, n]) =>
 
 async function fetchCell(cell, idx, total) {
   const name = cell[0];
-  const file = path.join(CACHE, `${String(idx).padStart(2, '0')}-${name}.json`);
+  // Key cache files by the stable cell name only (not its position in CELLS),
+  // so adding/reordering cells never invalidates or mislabels existing caches.
+  const file = path.join(CACHE, `${name}.json`);
   if (!REFRESH && fs.existsSync(file) && fs.statSync(file).size > 1000) {
     console.log(`[${idx + 1}/${total}] ${name}: cached`);
     return JSON.parse(fs.readFileSync(file, 'utf-8'));

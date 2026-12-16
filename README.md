@@ -49,7 +49,7 @@
 
 ## 快速开始
 
-环境：Node.js ≥ 20（本项目用 22 验证），npm；仅在更新数据时需要 Python ≥ 3.11。
+环境：Node.js ≥ 20（本项目用 22 验证），npm。数据构建管线已全部改为 Node/JS，不需要 Python。
 
 ```bash
 cd railmap
@@ -71,7 +71,7 @@ npm run build && npm run preview   # 生产构建后 http://127.0.0.1:4173
   - 主屏快捷方式（长按图标）可直接打开「行程查询」`./?tab=journey` 或「自定义标记」`./?tab=custom`。
   - 通过 `?tab=...` 打开时，窄屏也会自动展开对应面板。
 - **离线能力**：`public/sw.js` 会缓存应用壳（HTML/JS/CSS/图标/manifest）、全部铁路数据（约 20MB）与已浏览区域的底图样式/字体/精灵/瓦片（瓦片最多 450 张，超出按最早缓存淘汰）。首次联网打开并再加载一次（或安装后从主屏图标打开一次）后，断网仍可查看线路、车站、时刻表与行程查询；底图背景未缓存时会显示为纯色，但铁路线与交互不受影响。
-- **注意**：Service Worker 只在生产构建（`npm run build` / `npm run preview` / 线上）中注册，`npm run dev` 下不启用；更新站点后刷新一次即可让新版本接管，缓存版本号在 `public/sw.js` 顶部 `VERSION`。
+- **注意**：Service Worker 只在线上生产域名注册；`localhost / 127.0.0.1`（包括 `npm run preview`）下不注册，并会自动注销已有 worker、清掉旧缓存，避免本地预览看到过期数据。更新站点后刷新一次即可让新版本接管，缓存版本号在 `public/sw.js` 顶部 `VERSION`。
 
 ## 线上部署
 
@@ -84,16 +84,18 @@ npm run build && npm run preview   # 生产构建后 http://127.0.0.1:4173
 时刻数据由 [wensimehrp/chinese-railway-gtfs](https://github.com/wensimehrp/chinese-railway-gtfs) 每日发布（CC BY 4.0）。仓库已内置 `20261215` 快照的处理结果，想更新时：
 
 ```bash
+npm run update         # 一条命令：下载 GTFS + 更新 OSM 缓存 + 重新生成 public/data/*（全 Node/JS）
+# 也可以分步：
 npm run data:fetch     # 下载最新 release 的 output_gtfs.zip + lines.json 到 data/raw/
                        # 默认走 gh-proxy.com 加速；GH_PROXY= npm run data:fetch 可直连 GitHub
 npm run data:osm       # 下载并缓存 OSM 铁路线网到 data/raw/（手动更新，加 --refresh 强制重下）
-npm run data           # 运行 scripts/build_data.py，重新生成 public/data/*
+npm run data           # 运行 scripts/build_data.mjs，重新生成 public/data/*
 npm run build          # 重新构建
 ```
 
 `data/raw/output_gtfs.zip`（约 110MB）与 `data/raw/lines.json` 是原始输入，可保留用于离线重建；不需要可删除。`data/raw/osm_railways.json`（OSM 铁路线网缓存）缺失时管道会退回用 GTFS 径路推算。
 
-数据管道 `scripts/build_data.py` 做的事：
+数据管道 `scripts/build_data.mjs`（纯 Node/JS）做的事：
 
 1. 解析 GTFS 的车站、车次、停站时刻、开行日历，合成 `stations.geojson`、`trips.json`
    - 用 `scripts/station_coords.json` 修正 38 座上游缺失坐标的新站（上游用相邻站插值，例如把成都龙泉驿写成了淮口南的坐标）
@@ -121,7 +123,7 @@ railmap/
 │  ├─ sw.js                   # Service Worker：应用壳/数据/底图缓存
 │  └─ icons/                  # 192/512/180/maskable 图标与 SVG 源
 ├─ scripts/
-│  ├─ build_data.py           # 数据管道
+│  ├─ build_data.mjs          # 数据管道（Node/JS）
 │  ├─ station_coords.json     # 38 座新站的坐标修正表
 │  ├─ fetch_data.mjs          # 下载最新 GTFS release
 │  └─ fetch_osm.mjs           # 下载并缓存 OSM 铁路线网（手动更新）

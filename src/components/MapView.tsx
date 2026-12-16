@@ -138,7 +138,7 @@ function buildStationsFC(ds: Dataset) {
     features: ds.stations.map((s) => ({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
-      properties: { id: s.id, name: s.name, dep: s.dep, lvl: s.lvl },
+      properties: { id: s.id, name: s.name, dep: s.dep, lvl: s.lvl, g: s.g, d: s.d, c: s.c, p: s.p },
     })),
   };
 }
@@ -539,7 +539,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
         'text-size': 11.5,
         'text-anchor': 'top',
         'text-offset': [0, 0.95],
-        'text-allow-overlap': false,
+        'text-allow-overlap': true,
         'text-optional': true,
       },
       paint: {
