@@ -4,10 +4,10 @@
  "end": "20270306",
  "built_at": "2026-12-16",
  "stations": 3267,
- "shapes": 10050,
- "shapes_est": 1255,
+ "shapes": 10102,
+ "shapes_est": 1307,
  "shapes_est_trips": 1444,
- "shapes_pts": 1000114,
+ "shapes_pts": 1096856,
  "trips": 12101,
  "classes": {
   "G": 4526,

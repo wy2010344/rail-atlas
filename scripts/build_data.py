@@ -367,47 +367,96 @@ def main():
     # route missing stop pairs along real track. Legs that cannot be routed fall
     # back to a straight segment between the two stations.
     edges = {}  # (a, b) a < b -> coords from a to b
-    for sid, coords in shape_simp.items():
-        for tr in shape_trips[sid]:
-            st = [sidx[x[0]] for x in tr["stops"] if x[0] in sidx]
-            if len(st) < 2:
+    osm_path = os.path.join(RAW, "osm_railways.json")
+    if os.path.exists(osm_path) and os.path.getsize(osm_path) > 1000:
+        # OpenStreetMap mainline rail network (scripts/fetch_osm.mjs, refreshed
+        # manually with `npm run data:osm`). Merge way endpoints into graph nodes
+        # (~60 m tolerance) so connected ways share nodes; double-track parallel
+        # ways collapse into a single edge per node pair.
+        osm_fc = json.load(open(osm_path, encoding="utf-8"))
+        NCELL = 0.001
+        NTOL = 0.06  # ~60 m in scaled km units
+        nodes = {}
+        node_pts = []
+
+        def node_of(p):
+            cx, cy = int(p[0] // NCELL), int(p[1] // NCELL)
+            best, bd = None, NTOL
+            for ix in (cx - 1, cx, cx + 1):
+                for iy in (cy - 1, cy, cy + 1):
+                    for ni in nodes.get((ix, iy), ()):
+                        q = node_pts[ni]
+                        d = max(abs(q[0] - p[0]) * 96.0, abs(q[1] - p[1]) * 111.0)
+                        if d < bd:
+                            bd, best = d, ni
+            if best is not None:
+                return best
+            ni = len(node_pts)
+            node_pts.append((p[0], p[1]))
+            nodes.setdefault((cx, cy), []).append(ni)
+            return ni
+
+        for f in osm_fc["features"]:
+            coords = f["geometry"]["coordinates"]
+            if len(coords) < 2:
                 continue
-            idxs = []
-            prev = 0
-            n = len(coords)
-            for si in st:
-                s = stops[used[si]]
-                best = 1e18
-                bi = prev
-                for k in range(prev, n):
-                    c = coords[k]
-                    dx = (c[0] - s["lon"]) * 96.0
-                    dy = (c[1] - s["lat"]) * 111.0
-                    d = dx * dx + dy * dy
-                    if d < best:
-                        best = d
-                        bi = k
-                idxs.append(bi)
-                prev = bi
-            for i in range(len(st) - 1):
-                a, b = st[i], st[i + 1]
-                if a == b:
+            seg = [coords[0]]
+            prev = node_of(coords[0])
+            for k in range(1, len(coords)):
+                cur = node_of(coords[k])
+                seg.append(coords[k])
+                if cur != prev:
+                    key = (min(prev, cur), max(prev, cur))
+                    s = seg if prev < cur else seg[::-1]
+                    if key not in edges:
+                        edges[key] = [(round(p[0], 5), round(p[1], 5)) for p in s]
+                    seg = [coords[k]]
+                    prev = cur
+        print(f"rail network: OSM ({osm_fc.get('fetchedAt', 'unknown date')}), "
+              f"{len(node_pts)} nodes, {len(edges)} edges, t=", round(time.time() - t0, 1))
+    else:
+        # fallback: station-pair geometry extracted from the GTFS shapes we have
+        for sid, coords in shape_simp.items():
+            for tr in shape_trips[sid]:
+                st = [sidx[x[0]] for x in tr["stops"] if x[0] in sidx]
+                if len(st) < 2:
                     continue
-                ia, ib = idxs[i], idxs[i + 1]
-                if ib <= ia:
-                    continue
-                sub = coords[ia:ib + 1]
-                # some upstream shapes are so coarse that two consecutive stops map to
-                # adjacent vertices hundreds of km apart; do not use those as track
-                if len(sub) == 2 and dist_km(sub[0], sub[1]) > 30.0:
-                    continue
-                if a < b:
-                    key, c2 = (a, b), sub
-                else:
-                    key, c2 = (b, a), sub[::-1]
-                if key not in edges:
-                    edges[key] = c2
-    print("station-pair edges:", len(edges), "t=", round(time.time() - t0, 1))
+                idxs = []
+                prev = 0
+                n = len(coords)
+                for si in st:
+                    s = stops[used[si]]
+                    best = 1e18
+                    bi = prev
+                    for k in range(prev, n):
+                        c = coords[k]
+                        dx = (c[0] - s["lon"]) * 96.0
+                        dy = (c[1] - s["lat"]) * 111.0
+                        d = dx * dx + dy * dy
+                        if d < best:
+                            best = d
+                            bi = k
+                    idxs.append(bi)
+                    prev = bi
+                for i in range(len(st) - 1):
+                    a, b = st[i], st[i + 1]
+                    if a == b:
+                        continue
+                    ia, ib = idxs[i], idxs[i + 1]
+                    if ib <= ia:
+                        continue
+                    sub = coords[ia:ib + 1]
+                    # some upstream shapes are so coarse that two consecutive stops map to
+                    # adjacent vertices hundreds of km apart; do not use those as track
+                    if len(sub) == 2 and dist_km(sub[0], sub[1]) > 30.0:
+                        continue
+                    if a < b:
+                        key, c2 = (a, b), sub
+                    else:
+                        key, c2 = (b, a), sub[::-1]
+                    if key not in edges:
+                        edges[key] = c2
+        print("rail network: GTFS station-pair edges,", len(edges), "edges, t=", round(time.time() - t0, 1))
 
     # ---------- geometric graph with station snapping ----------
     CELL = 0.2
@@ -556,7 +605,7 @@ def main():
 
     route_cache = {}
 
-    def route(a, b):
+    def route(a, b, limit):
         ck = (a, b)
         if ck in route_cache:
             return route_cache[ck]
@@ -570,14 +619,14 @@ def main():
         found = False
         while pq:
             d, _, u = heapq.heappop(pq)
-            if d > bestd.get(u, 1e18):
+            if d > limit or d > bestd.get(u, 1e18):
                 continue
             if u == b:
                 found = True
                 break
             for v, L, coords in adj[u]:
                 nd = d + L
-                if nd < bestd.get(v, 1e18) - 1e-9:
+                if nd <= limit and nd < bestd.get(v, 1e18) - 1e-9:
                     bestd[v] = nd
                     prev[v] = (u, coords)
                     cnt += 1
@@ -615,9 +664,10 @@ def main():
                 continue
             ca, cb = sc[a], sc[b]
             straight = dist_km(ca, cb)
+            lim = max(straight * 1.6, straight + 30.0)
             seg = None
-            r = route(a, b)
-            if r and r[1] <= max(straight * 1.6, straight + 30.0):
+            r = route(a, b, lim)
+            if r and r[1] <= lim:
                 seg = r[0]
                 n_net += 1
             else:

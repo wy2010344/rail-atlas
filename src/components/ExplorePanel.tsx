@@ -83,8 +83,8 @@ export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetVie
           <span className="legend-count">缩放可显示更多</span>
         </div>
         <p className="legend-hint">
-          默认只显示最便宜的普速（绿皮）连通网；地图左下角可随时叠加城际、动车、高铁线路，车站与站名也会跟随所开车次类型变化。
-          {ds.meta.shapes_est ? `其中 ${ds.meta.shapes_est_trips} 个车次上游未提供径路，已按既有径路网推算补全（长区间为站间直线近似）。` : ''}
+          线越粗表示该径路每日车次越多；默认只显示最便宜的普速（绿皮）连通网，地图左下角可随时叠加城际、动车、高铁线路，车站与站名也会跟随所开车次类型变化。
+          {ds.meta.shapes_est ? `其中 ${ds.meta.shapes_est_trips} 个车次上游未提供径路，已按 OSM 铁路线网推算补全（个别未覆盖区间为站间直线）。` : ''}
         </p>
       </div>
 

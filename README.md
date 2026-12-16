@@ -86,11 +86,12 @@ npm run build && npm run preview   # 生产构建后 http://127.0.0.1:4173
 ```bash
 npm run data:fetch     # 下载最新 release 的 output_gtfs.zip + lines.json 到 data/raw/
                        # 默认走 gh-proxy.com 加速；GH_PROXY= npm run data:fetch 可直连 GitHub
+npm run data:osm       # 下载并缓存 OSM 铁路线网到 data/raw/（手动更新，加 --refresh 强制重下）
 npm run data           # 运行 scripts/build_data.py，重新生成 public/data/*
 npm run build          # 重新构建
 ```
 
-`data/raw/output_gtfs.zip`（约 110MB）与 `data/raw/lines.json` 是原始输入，可保留用于离线重建；不需要可删除。
+`data/raw/output_gtfs.zip`（约 110MB）与 `data/raw/lines.json` 是原始输入，可保留用于离线重建；不需要可删除。`data/raw/osm_railways.json`（OSM 铁路线网缓存）缺失时管道会退回用 GTFS 径路推算。
 
 数据管道 `scripts/build_data.py` 做的事：
 
@@ -98,7 +99,7 @@ npm run build          # 重新构建
    - 用 `scripts/station_coords.json` 修正 38 座上游缺失坐标的新站（上游用相邻站插值，例如把成都龙泉驿写成了淮口南的坐标）
    - 合并 25 组同名重复电报码（如成都东 ICW / WEI），车站数 3,292 → 3,267
 2. 把 327MB、8739 条原始 `shapes.txt` 路径用 Douglas–Peucker（容差 0.004°，约 400m）简化；同一径路被多种车次等级共用时按等级拆成多条要素
-3. 为上游 `shape_id` 为空的 1,444 个车次（约 12%，主要是 2026 年改号车次与新线）推算径路：用已有径路提取站间几何、把车站吸附到线网后做最短路；无法还原的长区间退化为站间直线。结果以 `est-*` 编号写入 `shapes.geojson`（约 1,255 条），`trips.json` 的 `s` 字段指向它们
+3. 为上游 `shape_id` 为空的 1,444 个车次（约 12%，主要是 2026 年改号车次与新线）推算径路：把车站吸附到 OSM 铁路线网（`scripts/fetch_osm.mjs` 缓存的 OpenStreetMap 主干线，ODbL 许可）后做最短路；没有 OSM 缓存时退回用 GTFS 已有径路提取的线网，个别未覆盖区间为站间直线。结果以 `est-*` 编号写入 `shapes.geojson`，`trips.json` 的 `s` 字段指向它们
 4. 解析 `lines.json` 得到 759 条线路的站点/里程/交汇线路目录
 5. 输出 `meta.json` 统计与数据署名
 
@@ -122,7 +123,8 @@ railmap/
 ├─ scripts/
 │  ├─ build_data.py           # 数据管道
 │  ├─ station_coords.json     # 38 座新站的坐标修正表
-│  └─ fetch_data.mjs          # 下载最新 GTFS release
+│  ├─ fetch_data.mjs          # 下载最新 GTFS release
+│  └─ fetch_osm.mjs           # 下载并缓存 OSM 铁路线网（手动更新）
 ├─ src/
 │  ├─ App.tsx                 # 全局状态、布局、各面板编排
 │  ├─ types.ts                # 领域类型
@@ -173,7 +175,8 @@ railmap/
 - 普速列车站已按 2026 年新图处理：例如成都的普速车主要在 2026-10-30 启用的**成都龙泉驿**站始发终到，成都东/成都西/成都南以动车组为主，查普速行程时请选对应车站
 - 时刻表是**图定计划**：行程查询不区分各车次的具体开行日期，也不含余票、实时票价、实时晚点；「普速优先」用车次等级近似票价（普速 Z/N/V < 城际 C < 动车 D < 高铁 G），同一等级内的实际票价仍可能有差异，购票请以 12306 为准
 - 线路几何是按车次运行径路绘制的简化折线（容差约 400m），不是精确轨道图；同一径路不同车次会重叠
-- 上游未提供径路的 1,444 个车次（约 12%）使用推算径路：能沿既有径路网还原的按真实线位绘制，部分无法还原的长区间是两站之间的直线近似（车次抽屉会标注「推算径路」）
+- 上游未提供径路的 1,444 个车次（约 12%）使用推算径路：吸附到 OSM 铁路线网后按真实线位绘制（车次抽屉标注「推算径路」）；未缓存 OSM 线网时退回 GTFS 径路推算，个别区间为站间直线
+- 线条粗细暗示班次频率：同一径路每日车次越多线越粗
 - 线路目录来自单独的线路资料，少数站名与时刻表站名不一致时，地图只高亮能匹配到坐标的车站（抽屉中会显示实际高亮数量）
 - 自定义标记与 GeoJSON 图层只存在当前浏览器的 `localStorage`（上限约 5MB），换设备/清缓存前请先“导出”
 - 为了控制体积，时刻表未内嵌各日开行标记的逐日过滤；完整开行日历可在 `trips.json` 的 `k` 字段 + `cal` 数组中查到

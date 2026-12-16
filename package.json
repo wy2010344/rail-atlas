@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "data": "python scripts/build_data.py",
-    "data:fetch": "node scripts/fetch_data.mjs"
+    "data:fetch": "node scripts/fetch_data.mjs",
+    "data:osm": "node scripts/fetch_osm.mjs"
   },
   "dependencies": {
     "maplibre-gl": "^5.6.0",

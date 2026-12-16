@@ -334,8 +334,11 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     // P (普速) is the base network: visible from the national view and drawn last (on top).
     // Fast classes appear when enabled and start showing at slightly higher zoom levels.
     const lineMinZoom: Record<TrainClass, number> = { G: 2.8, D: 3.0, C: 3.4, P: 2.4 };
+    // thicker line = more daily trains on that path (`n` = number of trips)
+    const fw = (base: number, step: number) =>
+      ['+', ['*', ['min', ['coalesce', ['get', 'n'], 1], 20], step], base];
     for (const c of CLASS_KEYS) {
-      const widths = c === 'P' ? [0.9, 1.4, 2.2, 3.2, 4.4] : [0.65, 1.0, 1.7, 2.7, 3.9];
+      const widths = c === 'P' ? [0.85, 1.3, 2.0, 3.0, 4.2] : [0.6, 0.95, 1.6, 2.6, 3.8];
       add({
         id: `rail-${c}`,
         type: 'line',
@@ -345,7 +348,14 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': colors[c],
-          'line-width': ['interpolate', ['linear'], ['zoom'], 3, widths[0], 5, widths[1], 8, widths[2], 11, widths[3], 14, widths[4]],
+          'line-width': [
+            'interpolate', ['linear'], ['zoom'],
+            3, fw(widths[0], 0.05),
+            5, fw(widths[1], 0.08),
+            8, fw(widths[2], 0.11),
+            11, fw(widths[3], 0.15),
+            14, fw(widths[4], 0.2),
+          ],
           'line-opacity': c === 'P' ? 0.96 : c === 'G' ? 0.8 : 0.78,
         },
       });
