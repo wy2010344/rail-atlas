@@ -933,9 +933,12 @@ function main() {
     const cum = [0.0];
     for (let k = 0; k < coords.length - 1; k++) cum.push(cum[cum.length - 1] + distKm(coords[k], coords[k + 1]));
     const pos = cum[seg] + tt * (cum[seg + 1] - cum[seg]);
-    if (pos <= 1e-6 && i !== a) {
+    // Treat a station within ~1 m of an edge end as attached to that end node.
+    // Otherwise the leftover sub-segment rounds to a single point and is dropped
+    // below, leaving the split vertex disconnected from the end node.
+    if (pos <= 1e-3 && i !== a) {
       stationSnap.set(i, [d, key, seg, tt, P, a]);
-    } else if (pos >= cum[cum.length - 1] - 1e-6 && i !== b) {
+    } else if (pos >= cum[cum.length - 1] - 1e-3 && i !== b) {
       stationSnap.set(i, [d, key, seg, tt, P, b]);
     } else {
       stationSnap.set(i, [d, key, seg, tt, P, null]);
@@ -989,6 +992,9 @@ function main() {
     for (let i = 1; i < out.length; i++) {
       if (!samePt(out[i], res[res.length - 1])) res.push(out[i]);
     }
+    // Keep both ends even if rounding collapses a very short sub-segment to one
+    // point: the edge still carries graph connectivity between the two nodes.
+    if (res.length < 2) res.push(out[out.length - 1]);
     return res;
   };
 
