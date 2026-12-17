@@ -678,6 +678,8 @@ function main() {
   const ekey = (a, b) => (a < b ? a * MUL + b : b * MUL + a);
   const edges = new Map();
   let edgeMain = null;
+  let edgeRoot = null;
+  let edgeCompSize = null;
   const osmPath = path.join(RAW, 'osm_railways.json');
   if (fs.existsSync(osmPath) && fs.statSync(osmPath).size > 1000) {
     // OpenStreetMap mainline rail network (scripts/fetch_osm.mjs, refreshed
@@ -686,7 +688,11 @@ function main() {
     // ways collapse into a single edge per node pair.
     const osmFc = JSON.parse(fs.readFileSync(osmPath, 'utf8'));
     const NCELL = 0.001;
-    const NTOL = 0.06; // ~60 m in scaled km units
+    // Way junctions in OSM share the exact same node coordinate, so only a tiny
+    // tolerance is needed to absorb rounding. A large (e.g. 60 m) tolerance
+    // merges distinct vertices of parallel tracks / short bridges into one
+    // representative point and can silently cut a mainline in two.
+    const NTOL = 0.005; // ~5 m
     // OSM node ids live in their own integer namespace: station indices are
     // 0..N_station, so offset node ids far above them.
     const NBASE = 10_000_000;
@@ -779,9 +785,13 @@ function main() {
       }
     }
     edgeMain = new Map();
+    edgeRoot = new Map();
+    edgeCompSize = compEdges;
     for (const k of edges.keys()) {
       const a = Math.floor(k / MUL);
-      edgeMain.set(k, ufFind(a) === mainRoot);
+      const root = ufFind(a);
+      edgeRoot.set(k, root);
+      edgeMain.set(k, root === mainRoot);
     }
     console.log('main component:', mainCount, 'of', edges.size, 'edges');
   } else {
@@ -832,101 +842,152 @@ function main() {
   }
 
   // ---------- geometric graph with station snapping ----------
+  // Index every edge *segment* (not just vertices) in a coarse lat/lon grid:
+  // simplified OSM edges can be tens of km long between two vertices, so a
+  // vertex-only index misses stations sitting in the middle of a straight run.
   const CELL = 0.2;
-  const grid = new Map(); // encoded cell -> [lon, lat, edgeKey, k]
+  const grid = new Map(); // cell key -> [segId...]
   const gridKey = (ix, iy) => ix * 100000 + iy;
+  const segEdge = [];
+  const segIdx = [];
   for (const [key, coords] of edges) {
-    for (let k = 0; k < coords.length; k++) {
-      const lon = coords[k][0];
-      const lat = coords[k][1];
-      const ck = gridKey(Math.floor(lon / CELL), Math.floor(lat / CELL));
-      let arr = grid.get(ck);
-      if (!arr) {
-        arr = [];
-        grid.set(ck, arr);
+    for (let s = 0; s < coords.length - 1; s++) {
+      const id = segEdge.length;
+      segEdge.push(key);
+      segIdx.push(s);
+      const x1 = coords[s][0];
+      const y1 = coords[s][1];
+      const x2 = coords[s + 1][0];
+      const y2 = coords[s + 1][1];
+      const ix0 = Math.floor(Math.min(x1, x2) / CELL);
+      const ix1 = Math.floor(Math.max(x1, x2) / CELL);
+      const iy0 = Math.floor(Math.min(y1, y2) / CELL);
+      const iy1 = Math.floor(Math.max(y1, y2) / CELL);
+      for (let ix = ix0; ix <= ix1; ix++) {
+        for (let iy = iy0; iy <= iy1; iy++) {
+          const ck = gridKey(ix, iy);
+          let arr = grid.get(ck);
+          if (!arr) {
+            arr = [];
+            grid.set(ck, arr);
+          }
+          arr.push(id);
+        }
       }
-      arr.push([lon, lat, key, k]);
     }
   }
 
   const snapPoint = (lon, lat) => {
     const cx = Math.floor(lon / CELL);
     const cy = Math.floor(lat / CELL);
-    let bestKey = null;
-    let bestK = 0;
-    let bd = 1e18;
-    let bestMKey = null;
-    let bestMK = 0;
-    let bdM = 1e18;
+    let best = null; // { d2, key, seg, t, P }
+    let bestMain = null;
+    const visited = new Set();
     for (let r = 0; r < 9; r++) {
       for (let ix = cx - r; ix <= cx + r; ix++) {
         for (let iy = cy - r; iy <= cy + r; iy++) {
           if (Math.max(Math.abs(ix - cx), Math.abs(iy - cy)) !== r) continue;
           const arr = grid.get(gridKey(ix, iy));
           if (!arr) continue;
-          for (const [plon, plat, key, k] of arr) {
-            const dx = (plon - lon) * 96.0;
-            const dy = (plat - lat) * 111.0;
-            const d = dx * dx + dy * dy;
-            if (d < bd) {
-              bd = d;
-              bestKey = key;
-              bestK = k;
+          for (const id of arr) {
+            if (visited.has(id)) continue;
+            visited.add(id);
+            const key = segEdge[id];
+            const s = segIdx[id];
+            const coords = edges.get(key);
+            const p = coords[s];
+            const q = coords[s + 1];
+            const ax = (p[0] - lon) * 96.0;
+            const ay = (p[1] - lat) * 111.0;
+            const bx = (q[0] - lon) * 96.0;
+            const by = (q[1] - lat) * 111.0;
+            const dx = bx - ax;
+            const dy = by - ay;
+            const den = dx * dx + dy * dy;
+            const tt = den === 0 ? 0.0 : Math.max(0.0, Math.min(1.0, -(ax * dx + ay * dy) / den));
+            const px = lon + (ax + tt * dx) / 96.0;
+            const py = lat + (ay + tt * dy) / 111.0;
+            const dd = ((px - lon) * 96.0) ** 2 + ((py - lat) * 111.0) ** 2;
+            if (!best || dd < best.d2) {
+              best = { d2: dd, key, seg: s, t: tt, P: [round(px, 5), round(py, 5)] };
             }
-            if (edgeMain === null || edgeMain.get(key)) {
-              if (d < bdM) {
-                bdM = d;
-                bestMKey = key;
-                bestMK = k;
-              }
+            if ((edgeMain === null || edgeMain.get(key)) && (!bestMain || dd < bestMain.d2)) {
+              bestMain = { d2: dd, key, seg: s, t: tt, P: [round(px, 5), round(py, 5)] };
             }
           }
         }
       }
-      if (bestMKey !== null && bdM <= (r * CELL * 96.0) ** 2) break;
+      // Every cell within r*CELL of the station has been examined once the best
+      // hit is closer than that radius.
+      if (best && best.d2 <= (r * CELL * 96.0) ** 2) break;
     }
-    const pickKey = bestMKey !== null ? bestMKey : bestKey;
-    if (pickKey === null) return null;
-    const k = bestMKey !== null ? bestMK : bestK;
-    const coords = edges.get(pickKey);
-    let bp = null;
-    let bd2 = 1e18;
-    let bseg = 0;
-    let bt = 0.0;
-    for (const s of [k - 1, k]) {
-      if (s < 0 || s + 1 >= coords.length) continue;
-      const p = coords[s];
-      const q = coords[s + 1];
-      const ax = (p[0] - lon) * 96.0;
-      const ay = (p[1] - lat) * 111.0;
-      const bx = (q[0] - lon) * 96.0;
-      const by = (q[1] - lat) * 111.0;
-      const dx = bx - ax;
-      const dy = by - ay;
-      const den = dx * dx + dy * dy;
-      const tt = den === 0 ? 0.0 : Math.max(0.0, Math.min(1.0, -(ax * dx + ay * dy) / den));
-      const px = lon + (ax + tt * dx) / 96.0;
-      const py = lat + (ay + tt * dy) / 111.0;
-      const dd = ((px - lon) * 96.0) ** 2 + ((py - lat) * 111.0) ** 2;
-      if (dd < bd2) {
-        bd2 = dd;
-        bp = [round(px, 5), round(py, 5)];
-        bseg = s;
-        bt = tt;
+    if (!best) return null;
+    // Only ignore the nearest track when it belongs to a tiny isolated fragment
+    // (a depot stub or siding chain) and the main network is right next door.
+    // Real branch lines / island lines are small components of their own and
+    // must win over a main line several km away.
+    const dAny = Math.sqrt(best.d2);
+    const dMain = bestMain ? Math.sqrt(bestMain.d2) : Infinity;
+    const rootAny = edgeRoot ? edgeRoot.get(best.key) : null;
+    const sizeAny = edgeCompSize && rootAny !== null ? edgeCompSize.get(rootAny) || 0 : Infinity;
+    const useMain = bestMain !== null && sizeAny < 10 && dMain <= 2.0;
+    const pick = useMain ? bestMain : best;
+    return [Math.sqrt(pick.d2), pick.key, pick.seg, pick.t, pick.P, dAny, dMain];
+  };
+
+  const edgesNear = (lon, lat, maxKm) => {
+    const cx = Math.floor(lon / CELL);
+    const cy = Math.floor(lat / CELL);
+    const R = Math.ceil(maxKm / (CELL * 96)) + 1;
+    const res = new Map();
+    const visited = new Set();
+    for (let ix = cx - R; ix <= cx + R; ix++) {
+      for (let iy = cy - R; iy <= cy + R; iy++) {
+        const arr = grid.get(gridKey(ix, iy));
+        if (!arr) continue;
+        for (const id of arr) {
+          if (visited.has(id)) continue;
+          visited.add(id);
+          const key = segEdge[id];
+          const s = segIdx[id];
+          const coords = edges.get(key);
+          const p = coords[s];
+          const q = coords[s + 1];
+          const ax = (p[0] - lon) * 96.0;
+          const ay = (p[1] - lat) * 111.0;
+          const bx = (q[0] - lon) * 96.0;
+          const by = (q[1] - lat) * 111.0;
+          const dx = bx - ax;
+          const dy = by - ay;
+          const den = dx * dx + dy * dy;
+          const tt = den === 0 ? 0.0 : Math.max(0.0, Math.min(1.0, -(ax * dx + ay * dy) / den));
+          const px = lon + (ax + tt * dx) / 96.0;
+          const py = lat + (ay + tt * dy) / 111.0;
+          const dd = (ax + tt * dx) ** 2 + (ay + tt * dy) ** 2;
+          if (dd <= maxKm * maxKm && dd < (res.get(key)?.d2 ?? 1e18)) {
+            res.set(key, { d2: dd, seg: s, tt, P: [round(px, 5), round(py, 5)] });
+          }
+        }
       }
     }
-    return [Math.sqrt(bd2), pickKey, bseg, bt, bp];
+    return [...res.entries()]
+      .map(([k, v]) => ({ k, d: Math.sqrt(v.d2), seg: v.seg, tt: v.tt, P: v.P, main: edgeMain ? edgeMain.get(k) : true }))
+      .sort((x, y) => x.d - y.d);
   };
 
   const SNAP_MAX = 12.0;
-  const stationSnap = new Map(); // si -> [d, key, seg, tt, P, ep|null]
-  const edgeSnaps = new Map(); // key -> [[seg, tt, si, P]...]
-  for (let i = 0; i < sc.length; i++) {
-    const [lon, lat] = sc[i];
-    const r = snapPoint(lon, lat);
-    if (!r) continue;
-    const [d, key, seg, tt, P] = r;
-    if (d > SNAP_MAX) continue;
+  // A station serves every track passing through its throat, not only the single
+  // nearest way. OSM often maps the two directions of a double-track line as
+  // separate parallel ways that only meet at crossovers (sometimes unmapped), so
+  // attaching to just one way can leave a station on a "direction" that only
+  // reaches the other station hundreds of km away. Attach each station to all
+  // edges of the same connected component within ATTACH_RADIUS of its position.
+  const ATTACH_RADIUS = 1.0; // km
+  let nextSplit = SPLIT_BASE; // unique graph node id for each split point
+  const stationSnap = new Map(); // si -> [d, key, seg, tt, P, ep|null] (primary attachment)
+  const stationAttach = new Map(); // si -> [{key, seg, tt, P, node}...]
+  const edgeSnaps = new Map(); // key -> [[seg, tt, node, P]...]
+  const addAttachment = (i, key, seg, tt, P) => {
     const a = Math.floor(key / MUL);
     const b = key - a * MUL;
     const coords = edges.get(key);
@@ -936,19 +997,56 @@ function main() {
     // Treat a station within ~1 m of an edge end as attached to that end node.
     // Otherwise the leftover sub-segment rounds to a single point and is dropped
     // below, leaving the split vertex disconnected from the end node.
+    let node;
     if (pos <= 1e-3 && i !== a) {
-      stationSnap.set(i, [d, key, seg, tt, P, a]);
+      node = a;
     } else if (pos >= cum[cum.length - 1] - 1e-3 && i !== b) {
-      stationSnap.set(i, [d, key, seg, tt, P, b]);
+      node = b;
+    } else if (i === a || i === b) {
+      node = i; // legacy GTFS edges use station indices as node ids
     } else {
-      stationSnap.set(i, [d, key, seg, tt, P, null]);
-      if (i !== a && i !== b) {
-        if (!edgeSnaps.has(key)) edgeSnaps.set(key, []);
-        edgeSnaps.get(key).push([seg, tt, i, P]);
-      }
+      node = nextSplit++;
+      if (!edgeSnaps.has(key)) edgeSnaps.set(key, []);
+      edgeSnaps.get(key).push([seg, tt, node, P]);
+    }
+    if (!stationAttach.has(i)) stationAttach.set(i, []);
+    stationAttach.get(i).push({ key, seg, tt, P, node });
+    return node;
+  };
+  for (let i = 0; i < sc.length; i++) {
+    const [lon, lat] = sc[i];
+    const r = snapPoint(lon, lat);
+    if (!r) continue;
+    const [d, key, seg, tt, P] = r;
+    if (d > SNAP_MAX) continue;
+    const primaryNode = addAttachment(i, key, seg, tt, P);
+    stationSnap.set(i, [d, key, seg, tt, P, primaryNode]);
+    // Attach to every track within the station throat, including other connected
+    // components: a station where two lines meet (or where OSM splits a line's
+    // two directions into unjoined ways) must link all of them.
+    for (const nb of edgesNear(lon, lat, ATTACH_RADIUS)) {
+      if (nb.k === key) continue;
+      addAttachment(i, nb.k, nb.seg, nb.tt, nb.P);
     }
   }
   console.log('stations snapped to network:', stationSnap.size, 'of', used.length);
+  if (process.env.RAIL_DIAG_ST) {
+    const want = new Set(process.env.RAIL_DIAG_ST.split(','));
+    for (let i = 0; i < used.length; i++) {
+      const nm = stops.get(used[i]).name;
+      if (!want.has(nm)) continue;
+      const rec = stationSnap.get(i);
+      if (!rec) { console.log(`DIAG ${nm}: NOT SNAPPED at ${sc[i]} raw=${JSON.stringify(snapPoint(sc[i][0], sc[i][1]))}`); continue; }
+      const [d, key, seg, tt, P, ep] = rec;
+      const a = Math.floor(key / MUL);
+      const b = key - a * MUL;
+      const raw = snapPoint(sc[i][0], sc[i][1]);
+      console.log(`DIAG ${nm}: d=${d.toFixed(3)}km edge=${a}-${b} main=${edgeMain ? edgeMain.get(key) : 'n/a'} seg=${seg}/${edges.get(key).length - 1} tt=${tt.toFixed(3)} ep=${ep} edgeLen=${plen(edges.get(key)).toFixed(2)}km dAny=${raw ? raw[5].toFixed(2) : '-'} dMain=${raw && Number.isFinite(raw[6]) ? raw[6].toFixed(2) : 'inf'}`);
+      const near = edgesNear(sc[i][0], sc[i][1], 1.5);
+      console.log(`   near<=1.5km: ${near.length} edges: ` + near.slice(0, 6).map((x) => `${x.d.toFixed(2)}km${x.main ? '' : '(minor)'}`).join(', '));
+      console.log(`   attached=${(stationAttach.get(i) || []).length}: ` + (stationAttach.get(i) || []).map((x) => x.node).join(','));
+    }
+  }
 
   const adj = new Map();
   const addEdge = (u, v, coords) => {
@@ -1003,32 +1101,34 @@ function main() {
     const b = key - a * MUL;
     const cum = cumlen(coords);
     const items = [];
-    for (const [seg, tt, si, P] of edgeSnaps.get(key) || []) {
+    for (const [seg, tt, node, P] of edgeSnaps.get(key) || []) {
       const pos = cum[seg] + tt * (cum[seg + 1] - cum[seg]);
-      items.push({ pos, si });
+      items.push({ pos, node });
     }
-    items.sort((x, y) => x.pos - y.pos || x.si - y.si);
-    const chain = [{ pos: 0.0, node: a }, ...items.map((it) => ({ pos: it.pos, node: SPLIT_BASE + it.si })), { pos: cum[cum.length - 1], node: b }];
+    items.sort((x, y) => x.pos - y.pos || x.node - y.node);
+    const chain = [{ pos: 0.0, node: a }, ...items, { pos: cum[cum.length - 1], node: b }];
     for (let j = 0; j < chain.length - 1; j++) {
       const p0 = chain[j].pos;
       const n0 = chain[j].node;
       const p1 = chain[j + 1].pos;
       const n1 = chain[j + 1].node;
-      if (p1 - p0 < 1e-9) continue;
+      if (p1 - p0 < 1e-9) {
+        // two attachments at the same spot: still connect their nodes
+        if (n0 !== n1) {
+          const P0 = pointAt(coords, cum, p0);
+          addEdge(n0, n1, [P0, P0]);
+        }
+        continue;
+      }
       const sub = subPoly(coords, cum, p0, p1);
       if (sub.length >= 2) addEdge(n0, n1, sub);
     }
   }
 
-  for (const [si, rec] of stationSnap) {
-    const [, key, , , P, ep] = rec;
-    const a = Math.floor(key / MUL);
-    const b = key - a * MUL;
-    if (si === a || si === b) continue;
-    if (ep !== null) {
-      if (ep !== si) addEdge(si, ep, [sc[si], P]);
-    } else {
-      addEdge(si, SPLIT_BASE + si, [sc[si], P]);
+  for (const [si, list] of stationAttach) {
+    for (const { P, node } of list) {
+      if (node === si) continue;
+      addEdge(si, node, [sc[si], P]);
     }
   }
 
@@ -1036,7 +1136,7 @@ function main() {
 
   const route = (a, b, limit) => {
     const ck = a * 100000 + b;
-    if (routeCache.has(ck)) return routeCache.get(ck);
+    if (limit < 1e8 && routeCache.has(ck)) return routeCache.get(ck);
     if (!adj.has(a) || !adj.has(b)) {
       routeCache.set(ck, null);
       return null;
@@ -1067,7 +1167,7 @@ function main() {
       }
     }
     if (!found) {
-      routeCache.set(ck, null);
+      if (limit < 1e8) routeCache.set(ck, null);
       return null;
     }
     const parts = [];
@@ -1085,15 +1185,43 @@ function main() {
       }
     }
     const res = [coords, bestd.get(b)];
-    routeCache.set(ck, res);
+    if (limit < 1e8) routeCache.set(ck, res);
     return res;
   };
+
+  if (process.env.RAIL_DIAG_PATH) {
+    const nameIdx = new Map();
+    for (let i = 0; i < used.length; i++) nameIdx.set(stops.get(used[i]).name, i);
+    for (const pair of process.env.RAIL_DIAG_PATH.split(';')) {
+      const [na, nb] = pair.split(',');
+      const ia = nameIdx.get(na);
+      const ib = nameIdx.get(nb);
+      if (ia === undefined || ib === undefined) { console.log('DIAG_PATH', pair, 'unknown station'); continue; }
+      const full = route(ia, ib, 1e9);
+      if (!full) { console.log('DIAG_PATH', pair, 'NO PATH', 'adjA=' + adj.has(ia), 'adjB=' + adj.has(ib)); continue; }
+      const cs = full[0];
+      console.log(`DIAG_PATH ${na}→${nb}: dist=${full[1].toFixed(1)}km pts=${cs.length}`);
+      let acc = 0;
+      let next = 0;
+      const cum = [0];
+      for (let k = 0; k < cs.length - 1; k++) cum.push(cum[cum.length - 1] + distKm(cs[k], cs[k + 1]));
+      const step = Math.max(20, full[1] / 25);
+      for (let k = 0; k < cs.length; k++) {
+        if (cum[k] >= next || k === cs.length - 1) {
+          console.log(`   ${cum[k].toFixed(1)}km: ${cs[k][0].toFixed(4)},${cs[k][1].toFixed(4)}`);
+          next += step;
+        }
+      }
+    }
+  }
 
   // ---------- synthesize shapes for trips lacking one ----------
   const estShapes = new Map(); // key -> {sid, coords, cls, nos, n}
   let nNet = 0;
   let nStraight = 0;
   let nEstTrips = 0;
+  const DIAG = process.env.RAIL_DIAG === '1';
+  const straightLegs = new Map(); // "A→B" -> {a, b, straight, reason, trips}
   for (const tr of trips.values()) {
     if (tr.shape || tr.stops.length < 2) continue;
     const st = tr.stops.filter((x) => sidx.has(x[0])).map((x) => sidx.get(x[0]));
@@ -1106,7 +1234,11 @@ function main() {
       const ca = sc[a];
       const cb = sc[b];
       const straight = distKm(ca, cb);
-      const lim = Math.max(straight * 2.0, straight + 80.0);
+      // Generous detour budget: real rail trips can be 2.5x the straight-line
+      // distance (e.g. Suzhou-Jiaxing has to go around via Shanghai). Anything
+      // beyond this is a graph detour (missing link) and the straight fallback
+      // is the better approximation.
+      const lim = Math.max(straight * 2.8, straight + 120.0);
       let seg;
       const r = route(a, b, lim);
       if (r && r[1] <= lim) {
@@ -1117,6 +1249,22 @@ function main() {
         // segment between the two stations (drawn under the train's class)
         seg = [[ca[0], ca[1]], [cb[0], cb[1]]];
         nStraight++;
+        if (DIAG) {
+          const na = stops.get(used[a]).name;
+          const nb = stops.get(used[b]).name;
+          const k = na + '→' + nb;
+          const hasA = adj.has(a);
+          const hasB = adj.has(b);
+          let reason = !hasA || !hasB ? 'unattached' : 'no-route';
+          let fullDist = null;
+          if (hasA && hasB) {
+            const full = route(a, b, 1e9);
+            if (full) { fullDist = +full[1].toFixed(1); reason = 'over-limit'; } else reason = 'disconnected';
+          }
+          const rec = straightLegs.get(k) || { a, b, na, nb, straight: +straight.toFixed(1), lim: +lim.toFixed(1), reason, trips: 0, sa: hasA, sb: hasB, fullDist };
+          rec.trips++;
+          straightLegs.set(k, rec);
+        }
       }
       for (const p of seg) {
         const q = [round(p[0], 4), round(p[1], 4)];
@@ -1156,6 +1304,12 @@ function main() {
   console.log(
     `estimated shapes: ${estShapes.size} for ${nEstTrips} trips (network ${nNet} legs, straight ${nStraight} legs)`,
   );
+  if (DIAG) {
+    const arr = [...straightLegs.values()].sort((x, y) => y.trips - x.trips || y.straight - x.straight);
+    console.log('straight legs (' + arr.length + ' unique):');
+    for (const r of arr) console.log(`  ${r.na}→${r.nb} ${r.straight}km (lim ${r.lim}) ${r.reason} sa=${r.sa} sb=${r.sb} trips=${r.trips}`);
+    fs.writeFileSync(path.join(RAW, 'diag_straight.json'), JSON.stringify(arr, null, 1));
+  }
 
   // ---------- emit shape features ----------
   const shapeFeats = [];

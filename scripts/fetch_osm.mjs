@@ -51,19 +51,24 @@ const MIRRORS = [
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const queryFor = ([, w, s, e, n]) =>
-  `[out:json][timeout:900];way["railway"="rail"]["service"!~".+"](${s},${w},${n},${e});out geom;`;
+const queryFor = ([, w, s, e, n], kind) =>
+  kind === 'crossover'
+    ? `[out:json][timeout:900];way["railway"="rail"]["service"="crossover"](${s},${w},${n},${e});out geom;`
+    : `[out:json][timeout:900];way["railway"="rail"]["service"!~".+"](${s},${w},${n},${e});out geom;`;
 
-async function fetchCell(cell, idx, total) {
+async function fetchCell(cell, idx, total, kind) {
   const name = cell[0];
   // Key cache files by the stable cell name only (not its position in CELLS),
   // so adding/reordering cells never invalidates or mislabels existing caches.
-  const file = path.join(CACHE, `${name}.json`);
+  // Crossovers (short links between the tracks of a double-track line) are cached
+  // separately so the large mainline caches stay reusable.
+  const file = path.join(CACHE, kind === 'crossover' ? `${name}.crossover.json` : `${name}.json`);
+  const label = kind === 'crossover' ? `${name} crossovers` : name;
   if (!REFRESH && fs.existsSync(file) && fs.statSync(file).size > 1000) {
-    console.log(`[${idx + 1}/${total}] ${name}: cached`);
+    console.log(`[${idx + 1}/${total}] ${label}: cached`);
     return JSON.parse(fs.readFileSync(file, 'utf-8'));
   }
-  const body = 'data=' + encodeURIComponent(queryFor(cell));
+  const body = 'data=' + encodeURIComponent(queryFor(cell, kind));
   for (let attempt = 0; attempt < 20; attempt++) {
     const mirror = MIRRORS[attempt % MIRRORS.length];
     const t0 = Date.now();
@@ -76,22 +81,42 @@ async function fetchCell(cell, idx, total) {
       const text = await r.text();
       if (r.ok && text.startsWith('{')) {
         const j = JSON.parse(text);
-        console.log(`[${idx + 1}/${total}] ${name}: ${j.elements?.length ?? 0} ways via ${new URL(mirror).host} (${Math.round(text.length / 1048576)}MB, ${Date.now() - t0}ms)`);
+        console.log(`[${idx + 1}/${total}] ${label}: ${j.elements?.length ?? 0} ways via ${new URL(mirror).host} (${Math.round(text.length / 1048576)}MB, ${Date.now() - t0}ms)`);
         fs.writeFileSync(file, text);
         return j;
       }
       const errMsg = /runtime error[^<]*/.exec(text)?.[0]?.slice(0, 120) || `HTTP ${r.status}`;
-      console.log(`[${idx + 1}/${total}] ${name}: ${errMsg} (via ${new URL(mirror).host}), retrying (${attempt + 1}/20)`);
+      console.log(`[${idx + 1}/${total}] ${label}: ${errMsg} (via ${new URL(mirror).host}), retrying (${attempt + 1}/20)`);
     } catch (e) {
-      console.log(`[${idx + 1}/${total}] ${name}: ${e.message} from ${new URL(mirror).host}, retrying (${attempt + 1}/20)`);
+      console.log(`[${idx + 1}/${total}] ${label}: ${e.message} from ${new URL(mirror).host}, retrying (${attempt + 1}/20)`);
     }
     await sleep(20000 + attempt * 10000);
   }
-  throw new Error(`cell ${name} failed after all retries`);
+  throw new Error(`cell ${name} (${kind}) failed after all retries`);
 }
 
-// Douglas-Peucker simplification (planar approximation, fine at ~50m eps)
-function rdp(pts, eps) {
+// Douglas-Peucker simplification (planar approximation, fine at ~50m eps).
+// Vertices flagged in `keep` (junction nodes shared with other ways, e.g. where
+// a crossover or another line branches off) are always preserved: the graph
+// builder splits edges at shared vertices, so dropping a collinear junction
+// vertex would silently disconnect the branching way.
+function rdp(pts, eps, keep) {
+  if (pts.length < 3) return pts;
+  // Split the way at every kept vertex so RDP simplifies each piece
+  // independently without dropping the kept junctions themselves.
+  const cuts = [0];
+  if (keep) for (let i = 1; i < pts.length - 1; i++) if (keep[i]) cuts.push(i);
+  cuts.push(pts.length - 1);
+  if (cuts.length === 2) return rdpRaw(pts, eps);
+  const out = [];
+  for (let c = 0; c < cuts.length - 1; c++) {
+    const piece = rdpRaw(pts.slice(cuts[c], cuts[c + 1] + 1), eps);
+    for (let j = out.length ? 1 : 0; j < piece.length; j++) out.push(piece[j]);
+  }
+  return out;
+}
+
+function rdpRaw(pts, eps) {
   if (pts.length < 3) return pts;
   const keep = new Uint8Array(pts.length);
   keep[0] = keep[pts.length - 1] = 1;
@@ -127,27 +152,60 @@ function rdp(pts, eps) {
 async function main() {
   fs.mkdirSync(CACHE, { recursive: true });
   const seen = new Set();
-  const lines = [];
-  let rawPts = 0, keptPts = 0;
+  const ways = [];
   for (let i = 0; i < CELLS.length; i++) {
-    const j = await fetchCell(CELLS[i], i, CELLS.length);
-    for (const el of j.elements || []) {
-      if (el.type !== 'way' || !el.geometry || seen.has(el.id)) continue;
-      seen.add(el.id);
-      // keep plain track geometry only (tags checked client-side here; the query
-      // already excludes service-tagged station internals)
-      const tags = el.tags || {};
-      if (tags.railway !== 'rail') continue;
-      const pts = el.geometry
-        .filter((g) => g && Number.isFinite(g.lon) && Number.isFinite(g.lat))
-        .map((g) => [+g.lon.toFixed(6), +g.lat.toFixed(6)]);
-      if (pts.length < 2) continue;
-      rawPts += pts.length;
-      const simp = rdp(pts, 0.0005);
-      if (simp.length < 2) continue;
-      keptPts += simp.length;
-      lines.push(simp);
+    for (const kind of ['mainline', 'crossover']) {
+      const j = await fetchCell(CELLS[i], i, CELLS.length, kind);
+      for (const el of j.elements || []) {
+        if (el.type !== 'way' || !el.geometry || seen.has(el.id)) continue;
+        seen.add(el.id);
+        // Keep plain running track (mainline + crossovers that join the tracks of
+        // a double-track line); station yards, sidings and spurs stay excluded.
+        const tags = el.tags || {};
+        if (tags.railway !== 'rail') continue;
+        if (tags.service !== undefined && tags.service !== 'crossover') continue;
+        ways.push(el);
+      }
     }
+  }
+  // Junction nodes = OSM nodes used by more than one kept way. These vertices
+  // must survive simplification so the graph builder can split/join ways there.
+  const nodeUse = new Map();
+  for (const el of ways) {
+    if (!Array.isArray(el.nodes) || el.nodes.length !== el.geometry.length) continue;
+    for (const nid of new Set(el.nodes)) nodeUse.set(nid, (nodeUse.get(nid) || 0) + 1);
+  }
+  let rawPts = 0, keptPts = 0;
+  const lines = [];
+  for (const el of ways) {
+    const geom = el.geometry;
+    const aligned = Array.isArray(el.nodes) && el.nodes.length === geom.length;
+    const pts = [];
+    const keep = [];
+    for (let i = 0; i < geom.length; i++) {
+      const g = geom[i];
+      if (!g || !Number.isFinite(g.lon) || !Number.isFinite(g.lat)) {
+        pts.push(null);
+        keep.push(false);
+        continue;
+      }
+      pts.push([+g.lon.toFixed(6), +g.lat.toFixed(6)]);
+      keep.push(aligned && (nodeUse.get(el.nodes[i]) || 0) > 1);
+    }
+    // Drop invalid points while keeping the keep flags aligned.
+    const cleanPts = [];
+    const cleanKeep = [];
+    for (let i = 0; i < pts.length; i++) {
+      if (!pts[i]) continue;
+      cleanPts.push(pts[i]);
+      cleanKeep.push(keep[i]);
+    }
+    if (cleanPts.length < 2) continue;
+    rawPts += cleanPts.length;
+    const simp = rdp(cleanPts, 0.0005, cleanKeep);
+    if (simp.length < 2) continue;
+    keptPts += simp.length;
+    lines.push(simp);
   }
   const fc = {
     type: 'FeatureCollection',
@@ -159,11 +217,9 @@ async function main() {
     features: lines.map((coords) => ({
       type: 'Feature',
       properties: {},
-      geometry: { type: 'LineString', coords },
+      geometry: { type: 'LineString', coordinates: coords },
     })),
   };
-  // NOTE: keep "coordinates" key name compatible with GeoJSON
-  for (const f of fc.features) f.geometry = { type: 'LineString', coordinates: f.geometry.coords };
   fs.writeFileSync(OUT, JSON.stringify(fc));
   console.log(`osm_railways.json: ${lines.length} ways, ${rawPts} -> ${keptPts} pts, ${Math.round(fs.statSync(OUT).size / 1048576)}MB`);
 }
