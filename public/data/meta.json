@@ -4,10 +4,10 @@
  "end": "20270306",
  "built_at": "2026-12-18",
  "stations": 3267,
- "shapes": 9993,
- "shapes_est": 1198,
- "shapes_est_trips": 1444,
- "shapes_pts": 1187353,
+ "shapes": 9920,
+ "shapes_est": 1426,
+ "shapes_est_trips": 1821,
+ "shapes_pts": 1198081,
  "trips": 12101,
  "classes": {
   "G": 4526,
@@ -17,6 +17,12 @@
  },
  "line_catalog": 759,
  "simplify_tol": 0.004,
+ "fixes": {
+  "upstream_trips": 5,
+  "midnight_arrivals": 81,
+  "terminus_departures": 95,
+  "shapes_rejected": 377
+ },
  "attribution": [
   "时刻与车站数据：wensimehrp/chinese-railway-gtfs（CC BY 4.0）",
   "车站坐标：OpenStreetMap 贡献者（ODbL）",
