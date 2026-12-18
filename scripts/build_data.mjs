@@ -11,6 +11,12 @@
  *                     (optional; if present, estimated paths route on this network)
  *   scripts/station_coords.json  curated coordinate overrides for stations whose
  *                     upstream coordinates are missing/interpolated incorrectly
+ *   scripts/upstream_fixes.json  curated overrides for confirmed upstream trip
+ *                     errors (wrong stop lists / headsigns), keyed by train number
+ * Build-time repairs (logged): +24h midnight-arrival offsets in stop_times,
+ * terminus departures earlier than arrival, and shape_id pairings that do not
+ * match the trip's first/last station (upstream shape_id collisions) — those
+ * trips are re-routed on the OSM network instead of drawing the wrong shape.
  * Every file in public/data/ below is a pure deterministic function of these inputs;
  * never hand-edit the outputs — change an input and rerun `npm run data`.
  *
@@ -24,7 +30,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RAW = path.join(ROOT, 'data', 'raw');
@@ -66,7 +72,7 @@ const round = (x, d) => {
   return neg ? -val : val;
 };
 
-function classify(trainNo) {
+export function classify(trainNo) {
   const c = (trainNo || '').slice(0, 1).toUpperCase();
   if (c === 'G') return 'G';
   if (c === 'D') return 'D';
@@ -75,7 +81,7 @@ function classify(trainNo) {
 }
 
 /** GTFS time 'HH:MM:SS' -> minutes since service day start (may exceed 1440). */
-function toMinutes(t) {
+export function toMinutes(t) {
   if (!t) return null;
   const parts = String(t).split(':');
   if (parts.length !== 3) return null;
@@ -85,7 +91,7 @@ function toMinutes(t) {
   return h * 60 + m;
 }
 
-function distKm(a, b) {
+export function distKm(a, b) {
   return Math.hypot((a[0] - b[0]) * 96.0, (a[1] - b[1]) * 111.0);
 }
 
@@ -149,7 +155,7 @@ function rdp(points, eps) {
 
 // ---------- minimal zip reader (stored / deflated entries, no zip64) ----------
 
-function readZipDirectory(buf) {
+export function readZipDirectory(buf) {
   // End of central directory record: signature 0x06054b50, scan backwards.
   let eocd = -1;
   const stop = Math.max(0, buf.length - 65558);
@@ -179,7 +185,7 @@ function readZipDirectory(buf) {
   return entries;
 }
 
-function readZipEntry(zipBuf, entry) {
+export function readZipEntry(zipBuf, entry) {
   const p = entry.lho;
   if (zipBuf.readUInt32LE(p) !== 0x04034b50) throw new Error('invalid zip: bad local header');
   const nlen = zipBuf.readUInt16LE(p + 26);
@@ -193,7 +199,7 @@ function readZipEntry(zipBuf, entry) {
 
 // ---------- CSV ----------
 
-function parseCsvText(text) {
+export function parseCsvText(text) {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const rows = [];
   let row = [];
@@ -251,7 +257,7 @@ function parseCsvText(text) {
   return rows;
 }
 
-function readCsvObjects(zipBuf, entries, name) {
+export function readCsvObjects(zipBuf, entries, name) {
   const text = readZipEntry(zipBuf, entries.get(name)).toString('utf8');
   const rows = parseCsvText(text);
   if (!rows.length) return [];
@@ -269,13 +275,13 @@ function readCsvObjects(zipBuf, entries, name) {
   return out;
 }
 
-function readCsvRows(zipBuf, entries, name) {
+export function readCsvRows(zipBuf, entries, name) {
   const text = readZipEntry(zipBuf, entries.get(name)).toString('utf8');
   return parseCsvText(text);
 }
 
 /** Parse shapes.txt (343 MB uncompressed) straight from a Buffer with minimal allocations. */
-function* iterShapes(zipBuf, entries) {
+export function* iterShapes(zipBuf, entries) {
   const buf = readZipEntry(zipBuf, entries.get('shapes.txt'));
   const n = buf.length;
   let start = 0;
@@ -510,9 +516,55 @@ function main() {
     tr.stops.push([seq, r.stop_id, toMinutes(r.arrival_time), toMinutes(r.departure_time)]);
   }
 
+  // ---------- local upstream fixes (scripts/upstream_fixes.json) ----------
+  // Curated overrides for confirmed upstream timetable errors. The upstream zip
+  // is never edited; this patch layer is applied at build time and every entry
+  // is validated (train + stop names must exist), so a silent no-op is impossible.
+  const fixesPath = path.join(ROOT, 'scripts', 'upstream_fixes.json');
+  let nPatched = 0;
+  const tripByNo = new Map();
+  for (const tr of trips.values()) if (!tripByNo.has(tr.no)) tripByNo.set(tr.no, tr);
+  if (fs.existsSync(fixesPath)) {
+    const fixes = JSON.parse(fs.readFileSync(fixesPath, 'utf8')).trips || {};
+    const idsByName = new Map();
+    for (const s of stops.values()) {
+      if (s.loc !== '0' && s.loc !== '') continue;
+      if (!idsByName.has(s.name)) idsByName.set(s.name, []);
+      idsByName.get(s.name).push(s.id);
+    }
+    const parseHM = (v) => {
+      if (v == null) return null;
+      const t = toMinutes(String(v).length === 5 ? `${v}:00` : String(v));
+      if (t === null) throw new Error(`upstream_fixes: invalid time "${v}"`);
+      return t;
+    };
+    for (const [no, fix] of Object.entries(fixes)) {
+      const tr = tripByNo.get(no);
+      if (!tr) throw new Error(`upstream_fixes: train ${no} not found in feed`);
+      if (fix.headsign !== undefined) tr.headsign = fix.headsign;
+      if (Array.isArray(fix.stops)) {
+        const out = [];
+        fix.stops.forEach((row, i) => {
+          if (!Array.isArray(row) || row.length < 3) throw new Error(`upstream_fixes: ${no} stop #${i} malformed`);
+          const [name, arrS, depS] = row;
+          const ids = idsByName.get(name);
+          if (!ids) throw new Error(`upstream_fixes: ${no} stop "${name}" not found in stops.txt`);
+          out.push([i + 1, ids[0], parseHM(arrS), parseHM(depS)]);
+        });
+        if (out.length < 2) throw new Error(`upstream_fixes: ${no} needs at least 2 stops`);
+        tr.stops = out;
+        if (fix.headsign === undefined) tr.headsign = fix.stops[fix.stops.length - 1][0];
+      }
+      nPatched++;
+      console.log(`upstream fix: ${no} ${tr.headsign} (${tr.stops.length} stops)`);
+    }
+    console.log('upstream_fixes applied:', nPatched);
+  }
+
   const stationDep = new Map();
   const stationCls = new Map();
   const shapeTrips = new Map();
+  const repair = { arrDayOffset: 0, terminusDep: 0, firstArr: 0, remainingBackwards: 0 };
   // station usage + validate stops referenced
   for (const tr of trips.values()) {
     tr.stops.sort((a, b) => a[0] - b[0]);
@@ -520,6 +572,31 @@ function main() {
     for (const [, sid, arr, dep] of tr.stops) {
       if (!stops.has(sid)) continue;
       clean.push([sid, arr !== null ? arr : dep, dep !== null ? dep : arr]);
+    }
+    // Deterministic upstream time repairs (logged, applied before anything is
+    // derived): stop_times sometimes adds +24h to a midnight-crossing arrival
+    // (arrival ends up ~24h after departure at the same stop), and terminus
+    // departures are sometimes a few minutes earlier than arrival.
+    for (let i = 0; i < clean.length; i++) {
+      const s = clean[i];
+      if (s[1] == null || s[2] == null) continue;
+      if (i === 0) {
+        if (s[1] !== s[2]) {
+          s[1] = s[2];
+          repair.firstArr++;
+        }
+      } else if (i === clean.length - 1) {
+        if (s[2] < s[1]) {
+          s[2] = s[1];
+          repair.terminusDep++;
+        }
+      } else if (s[1] > s[2]) {
+        while (s[1] > s[2]) {
+          s[1] -= 1440;
+          repair.arrDayOffset++;
+        }
+      }
+      if (i > 0 && clean[i - 1][2] != null && s[1] < clean[i - 1][2] - 1e-6) repair.remainingBackwards++;
     }
     tr.stops = clean;
     if (!clean.length) continue;
@@ -537,6 +614,10 @@ function main() {
       shapeTrips.get(tr.shape).push(tr);
     }
   }
+  console.log(
+    `time repairs: ${repair.arrDayOffset} midnight arrivals, ${repair.terminusDep} terminus departures, ${repair.firstArr} origin arrivals` +
+      (repair.remainingBackwards ? `, WARNING: ${repair.remainingBackwards} backwards segments remain` : ''),
+  );
 
   // ---------- station -> railway line names (from lines.json catalog) ----------
   const catRaw = JSON.parse(fs.readFileSync(path.join(RAW, 'lines.json'), 'utf8'));
@@ -606,6 +687,7 @@ function main() {
   const idxOfRep = new Map(used.map((rep, i) => [rep, i]));
   const sidx = new Map();
   for (const ids of nameIds.values()) for (const x of ids) sidx.set(x, idxOfRep.get(repOfName.get(stops.get(x).name)));
+  const sc = used.map((s) => [stops.get(s).lon, stops.get(s).lat]); // canonical station coords
   console.log(
     'stations:',
     used.length,
@@ -654,10 +736,62 @@ function main() {
   console.log('shapes parsed:', shapesPts.size, 'in', elapsed(), 's');
 
   // ---------- simplify existing shapes ----------
+  // Upstream shape_ids collide across routes (e.g. G12 沈阳北→北京 references
+  // the 上海虹桥→北京南 shape; C830 广州东 references a Xinjiang shape). Check
+  // every trip against its shape's endpoints and length; mismatched pairings
+  // are dropped (tr.shape = null) and re-routed on the OSM network later.
   const shapeSimp = new Map();
+  let nShapeRejected = 0;
+  const rejectedShapes = [];
   for (const [sid, pts] of shapesPts) {
     const trs = shapeTrips.get(sid);
     if (!trs || pts.length < 2) continue;
+    const sa = pts[0];
+    const sb = pts[pts.length - 1];
+    const shapeLen = plen(pts);
+    const valid = [];
+    for (const tr of trs) {
+      let first = null;
+      let last = null;
+      for (const x of tr.stops) {
+        if (sidx.has(x[0])) {
+          if (!first) first = x[0];
+          last = x[0];
+        }
+      }
+      let ok = false;
+      if (first && last) {
+        const p0 = sc[sidx.get(first)];
+        const p1 = sc[sidx.get(last)];
+        const d0 = Math.min(distKm(p0, sa), distKm(p0, sb));
+        const d1 = Math.min(distKm(p1, sa), distKm(p1, sb));
+        ok = Math.max(d0, d1) <= 25;
+        if (ok) {
+          let via = 0;
+          let prev = null;
+          for (const x of tr.stops) {
+            if (!sidx.has(x[0])) continue;
+            const p = sc[sidx.get(x[0])];
+            if (prev) via += distKm(prev, p);
+            prev = p;
+          }
+          if (via > 50 && (shapeLen / via > 3 || shapeLen / via < 0.5)) ok = false;
+        }
+        if (!ok) {
+          tr.shape = null;
+          nShapeRejected++;
+          if (rejectedShapes.length < 10) rejectedShapes.push(`${tr.no}→${tr.headsign}(${sid})`);
+        }
+      } else {
+        ok = true;
+      }
+      if (ok) valid.push(tr);
+    }
+    if (!valid.length) {
+      shapeTrips.delete(sid);
+      continue;
+    }
+    shapeTrips.set(sid, valid);
     let simp = rdp(pts, SIMPLIFY_TOL);
     if (simp.length < 2) simp = [pts[0], pts[pts.length - 1]];
     const coords = [];
@@ -668,8 +802,10 @@ function main() {
     if (coords.length >= 2) shapeSimp.set(sid, coords);
   }
   shapesPts.clear();
-
-  const sc = used.map((s) => [stops.get(s).lon, stops.get(s).lat]); // canonical station coords
+  console.log(
+    `shape validation: ${nShapeRejected} trips rejected (wrong upstream shape_id)` +
+      (rejectedShapes.length ? `, e.g. ${rejectedShapes.slice(0, 6).join(' ')}` : ''),
+  );
 
   // ---------- station-pair edges extracted from existing shapes ----------
   // Keyed by encoded vertex pair (a < b) -> coords from a to b. Preserves insertion order.
@@ -1436,6 +1572,12 @@ function main() {
     classes: Object.fromEntries(clsCounter),
     line_catalog: lineCatalog.length,
     simplify_tol: SIMPLIFY_TOL,
+    fixes: {
+      upstream_trips: nPatched,
+      midnight_arrivals: repair.arrDayOffset,
+      terminus_departures: repair.terminusDep,
+      shapes_rejected: nShapeRejected,
+    },
     attribution: [
       '时刻与车站数据：wensimehrp/chinese-railway-gtfs（CC BY 4.0）',
       '车站坐标：OpenStreetMap 贡献者（ODbL）',
@@ -1447,4 +1589,6 @@ function main() {
   console.log('done in', elapsed(), 's');
 }
 
-main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+
+export { main };
