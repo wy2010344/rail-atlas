@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MapHandle } from './components/MapView';
 import SearchBox from './components/SearchBox';
+import LiveBar from './components/LiveBar';
 import {
   CompassIcon,
   FilterIcon,
@@ -11,7 +12,8 @@ import {
   SunIcon,
   TrainIcon,
 } from './components/Icons';
-import { CLASS_KEYS, CLASS_META, loadDataset, lineStationIds } from './lib/data';
+import { CLASS_KEYS, CLASS_META, dateKeyOf, loadDataset, lineStationIds } from './lib/data';
+import { LiveEngine, type LiveTrain } from './lib/live';
 import type {
   CustomMarker,
   CustomOverlay,
@@ -36,6 +38,11 @@ const TrainDrawer = lazy(() => import('./components/Drawers').then((m) => ({ def
 const LineDrawer = lazy(() => import('./components/Drawers').then((m) => ({ default: m.LineDrawer })));
 
 const DEFAULT_LAYER_ORDER: TrainClass[] = ['P', 'C', 'D', 'G']; // first = drawn on top
+
+function minuteOfNow(): number {
+  const d = new Date();
+  return d.getHours() * 60 + d.getMinutes();
+}
 
 function normalizeLayerOrder(v: unknown): TrainClass[] {
   if (Array.isArray(v) && v.length === 4 && CLASS_KEYS.every((c) => v.includes(c))) return v as TrainClass[];
@@ -196,6 +203,13 @@ export default function App() {
   const [addMode, setAddMode] = useState(false);
   const [toast, setToast] = useState('');
 
+  // "running now" mode: dots of trains in motion at the chosen minute of today
+  const [liveOn, setLiveOn] = useState(false);
+  const [liveMin, setLiveMin] = useState<number>(() => minuteOfNow());
+  const [liveDay, setLiveDay] = useState<string>(() => dateKeyOf(new Date()));
+  const [liveFollow, setLiveFollow] = useState(true);
+  const [shapesRev, setShapesRev] = useState(0);
+
   const mapRef = useRef<MapHandle>(null);
   const tabContentRef = useRef<HTMLDivElement>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -302,6 +316,67 @@ export default function App() {
 
   const handlePlayhead = useCallback((pos: { lon: number; lat: number } | null) => {
     mapRef.current?.setPlayhead(pos ? pos.lon : null, pos?.lat);
+  }, []);
+
+  // ---------- live trains ----------
+  const liveEngine = useMemo(() => (ds ? new LiveEngine(ds) : null), [ds]);
+
+  // Follow the real clock while the live bar is active; 5s is smooth enough at map scale.
+  useEffect(() => {
+    if (!liveOn || !liveFollow) return;
+    const tick = () => {
+      const d = new Date();
+      setLiveMin(d.getHours() * 60 + d.getMinutes());
+      setLiveDay(dateKeyOf(d));
+    };
+    tick();
+    const id = window.setInterval(tick, 5000);
+    return () => window.clearInterval(id);
+  }, [liveOn, liveFollow]);
+
+  // Recompute when shape tiles arrive so dots move from straight lines onto real tracks.
+  useEffect(() => {
+    if (!ds || !liveOn) return;
+    const unsub = ds.shapes.subscribe(() => setShapesRev((v) => v + 1));
+    return () => {
+      unsub();
+    };
+  }, [ds, liveOn]);
+
+  const liveAll = useMemo<LiveTrain[]>(() => {
+    if (!ds || !liveOn || !liveEngine) return [];
+    return liveEngine.positions(liveDay, liveMin);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ds, liveEngine, liveOn, liveDay, liveMin, shapesRev]);
+
+  const liveTrains = useMemo(() => liveAll.filter((t) => visibleClasses[t.cls]), [liveAll, visibleClasses]);
+
+  const liveCounts = useMemo<Record<TrainClass, number>>(() => {
+    const c: Record<TrainClass, number> = { G: 0, D: 0, C: 0, P: 0 };
+    for (const t of liveAll) c[t.cls]++;
+    return c;
+  }, [liveAll]);
+
+  const toggleLive = useCallback(() => {
+    if (!liveOn) {
+      const d = new Date();
+      setLiveMin(d.getHours() * 60 + d.getMinutes());
+      setLiveDay(dateKeyOf(d));
+      setLiveFollow(true);
+    }
+    setLiveOn((v) => !v);
+  }, [liveOn]);
+
+  const scrubLive = useCallback((m: number) => {
+    setLiveFollow(false);
+    setLiveMin(m);
+  }, []);
+
+  const liveNow = useCallback(() => {
+    const d = new Date();
+    setLiveMin(d.getHours() * 60 + d.getMinutes());
+    setLiveDay(dateKeyOf(d));
+    setLiveFollow(true);
   }, []);
 
   // ---------- persistence / theme ----------
@@ -411,15 +486,18 @@ export default function App() {
   );
 
   const openTrain = useCallback(
-    (tripIdx: number) => {
+    (tripIdx: number, opts?: { fit?: boolean }) => {
       if (!ds || !ds.trips[tripIdx]) return;
       setDrawer({ kind: 'train', tripIdx });
-      setFocus({ kind: 'train', tripIdx });
+      setFocus({ kind: 'train', tripIdx, noFit: opts?.fit === false });
       setAddMode(false);
       if (window.innerWidth < 900) setSidebarOpen(false);
     },
     [ds],
   );
+
+  // Clicking a live dot opens the train without moving the camera away from the live view.
+  const handleSelectLiveTrain = useCallback((tripIdx: number) => openTrain(tripIdx, { fit: false }), [openTrain]);
 
   const openLine = useCallback(
     (name: string) => {
@@ -684,10 +762,12 @@ export default function App() {
           markers={markers}
           overlays={overlays}
           addMode={addMode}
+          liveTrains={liveOn ? liveTrains : null}
           initialView={initialViewRef.current}
           onViewChange={handleViewChange}
           onSelectStation={(id) => openStation(id, { fly: false })}
           onSelectTrain={openTrain}
+          onSelectLiveTrain={handleSelectLiveTrain}
           onAddMarker={handleMapAddMarker}
           onMoveMarker={moveMarker}
           onSelectMarker={handleSelectMarker}
@@ -711,6 +791,17 @@ export default function App() {
           );
         })}
       </div>
+
+      <LiveBar
+        on={liveOn}
+        minute={liveMin}
+        following={liveFollow}
+        counts={liveCounts}
+        visibleClasses={visibleClasses}
+        onToggle={toggleLive}
+        onScrub={scrubLive}
+        onNow={liveNow}
+      />
 
       <header className="topbar">
         <button

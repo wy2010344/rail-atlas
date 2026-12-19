@@ -117,7 +117,8 @@ export interface CustomOverlay {
 }
 
 export type MapFocus =
-  | { kind: 'train'; tripIdx: number }
+  /** `noFit` highlights the route in place without moving the camera (live-train click). */
+  | { kind: 'train'; tripIdx: number; noFit?: boolean }
   | { kind: 'line'; name: string; stationIds: string[] }
   | null;
 

@@ -3,6 +3,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibregl from 'maplibre-gl';
 import type { CustomMarker, CustomOverlay, Dataset, MapFocus, Station, Theme, TrainClass } from '../types';
 import { CLASS_KEYS } from '../lib/data';
+import type { LiveTrain } from '../lib/live';
 
 const THEME_STYLE: Record<Theme, string> = {
   dark: 'https://tiles.openfreemap.org/styles/dark',
@@ -129,11 +130,14 @@ interface Props {
   markers: CustomMarker[];
   overlays: CustomOverlay[];
   addMode: boolean;
+  /** Dots of trains running at the selected moment; null hides the live layer. */
+  liveTrains: LiveTrain[] | null;
   /** Initial camera from a shared link; falls back to the default home view. */
   initialView?: { center: [number, number]; zoom: number } | null;
   onViewChange?: (center: [number, number], zoom: number) => void;
   onSelectStation: (id: string) => void;
   onSelectTrain: (tripIdx: number) => void;
+  onSelectLiveTrain: (tripIdx: number) => void;
   onAddMarker: (lon: number, lat: number) => void;
   onMoveMarker: (id: string, lon: number, lat: number) => void;
   onSelectMarker: (id: string) => void;
@@ -197,7 +201,7 @@ function computeFocusFeatures(ds: Dataset, focus: MapFocus): { line: any; statio
 const RAIL_LAYER_IDS = CLASS_KEYS.flatMap((c) => [`rail-${c}`, `rail-lite-${c}`]);
 
 const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
-  const { ds, theme, visibleClasses, layerOrder, minDep, focus, markers, overlays, addMode } = props;
+  const { ds, theme, visibleClasses, layerOrder, minDep, focus, markers, overlays, addMode, liveTrains } = props;
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerObjsRef = useRef<Map<string, maplibregl.Marker>>(new Map());
@@ -217,6 +221,8 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
   overlaysRef.current = overlays;
   const addModeRef = useRef(addMode);
   addModeRef.current = addMode;
+  const liveRef = useRef(liveTrains);
+  liveRef.current = liveTrains;
   const dsRef = useRef(ds);
   dsRef.current = ds;
   const layerOrderRef = useRef(layerOrder);
@@ -225,6 +231,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
   const cbRef = useRef({
     onSelectStation: props.onSelectStation,
     onSelectTrain: props.onSelectTrain,
+    onSelectLiveTrain: props.onSelectLiveTrain,
     onAddMarker: props.onAddMarker,
     onMoveMarker: props.onMoveMarker,
     onSelectMarker: props.onSelectMarker,
@@ -233,6 +240,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
   cbRef.current = {
     onSelectStation: props.onSelectStation,
     onSelectTrain: props.onSelectTrain,
+    onSelectLiveTrain: props.onSelectLiveTrain,
     onAddMarker: props.onAddMarker,
     onMoveMarker: props.onMoveMarker,
     onSelectMarker: props.onSelectMarker,
@@ -256,6 +264,26 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     (map.getSource('user-overlays') as maplibregl.GeoJSONSource).setData({
       type: 'FeatureCollection',
       features: feats,
+    } as any);
+  };
+
+  const applyLive = () => {
+    const map = mapRef.current;
+    if (!map?.getStyle()) return;
+    const src = map.getSource('live-trains') as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+    const trains = liveRef.current;
+    if (!trains || !trains.length) {
+      src.setData(EMPTY_FC as any);
+      return;
+    }
+    src.setData({
+      type: 'FeatureCollection',
+      features: trains.map((t) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [t.lon, t.lat] },
+        properties: { tripIdx: t.tripIdx, cls: t.cls, no: t.no },
+      })),
     } as any);
   };
 
@@ -316,6 +344,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
       applyFilters();
       applyFocus();
       applyOverlays();
+      applyLive();
       return;
     }
     // basemap labels were just (re)loaded with the style — strip the Latin/pinyin line first
@@ -336,6 +365,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
       map.addSource('focus-line', { type: 'geojson', data: EMPTY_LINE as any });
       map.addSource('focus-stations', { type: 'geojson', data: EMPTY_STATIONS as any });
       map.addSource('playhead', { type: 'geojson', data: EMPTY_FC as any });
+      map.addSource('live-trains', { type: 'geojson', data: EMPTY_FC as any });
     } catch (err) {
       console.warn('addSource failed', err);
     }
@@ -606,9 +636,38 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
       },
     });
 
+    // "running now" dots: one per train instance in motion at the selected moment
+    add({
+      id: 'live-trains',
+      type: 'circle',
+      source: 'live-trains',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 2.8, 6, 4.6, 10, 7, 13, 9],
+        'circle-color': [
+          'match',
+          ['get', 'cls'],
+          'G',
+          colors.G,
+          'D',
+          colors.D,
+          'C',
+          colors.C,
+          'P',
+          colors.P,
+          '#ffffff',
+        ],
+        // light rim (dark rim in the light theme) so dots read as beads on top of same-coloured lines
+        'circle-stroke-color': pal.dotFill,
+        'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 3, 1, 8, 1.8],
+        'circle-opacity': 1,
+        'circle-stroke-opacity': 0.92,
+      },
+    });
+
     applyFilters();
     applyFocus();
     applyOverlays();
+    applyLive();
   };
 
   // ---------- init map once ----------
@@ -669,7 +728,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
         cbRef.current.onAddMarker(e.lngLat.lng, e.lngLat.lat);
         return;
       }
-      const layerIds = [...STATION_LAYER_IDS, 'user-circle', ...RAIL_LAYER_IDS].filter((id) => map.getLayer(id));
+      const layerIds = [...STATION_LAYER_IDS, 'live-trains', 'user-circle', ...RAIL_LAYER_IDS].filter((id) => map.getLayer(id));
       if (!layerIds.length) return;
       const feats = map.queryRenderedFeatures(
         [
@@ -678,6 +737,14 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
         ],
         { layers: layerIds },
       );
+      const live = feats.find((f) => f.layer.id === 'live-trains');
+      if (live) {
+        const idx = Number(live.properties?.tripIdx);
+        if (Number.isFinite(idx)) {
+          cbRef.current.onSelectLiveTrain(idx);
+          return;
+        }
+      }
       const station = feats.find((f) => (STATION_LAYER_IDS as readonly string[]).includes(f.layer.id));
       if (station) {
         cbRef.current.onSelectStation(String(station.properties?.id));
@@ -699,7 +766,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     map.on('mousemove', (e) => {
       if (addModeRef.current) return;
       const canvas = map.getCanvas();
-      const layerIds = [...STATION_LAYER_IDS, ...RAIL_LAYER_IDS].filter((id) => map.getLayer(id));
+      const layerIds = [...STATION_LAYER_IDS, 'live-trains', ...RAIL_LAYER_IDS].filter((id) => map.getLayer(id));
       if (!layerIds.length) return;
       const feats = map.queryRenderedFeatures(
         [
@@ -750,11 +817,19 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleClasses, minDep]);
 
+  // ---------- live trains ----------
+  useEffect(() => {
+    applyLive();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveTrains]);
+
   // ---------- focus ----- ----------
   useEffect(() => {
     applyFocus();
     const map = mapRef.current;
     if (!map || !focus) return;
+    // clicking a live dot highlights the route in place without moving the camera
+    if (focus.kind === 'train' && focus.noFit) return;
     const coords: [number, number][] = [];
     if (focus.kind === 'train') {
       const trip = ds.trips[focus.tripIdx];
