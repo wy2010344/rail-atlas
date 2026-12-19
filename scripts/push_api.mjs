@@ -28,7 +28,10 @@ for (const line of files) {
   const [st, ...p] = line.split('\t');
   const f = p.join('\t');
   if (st === 'D') { treeEntries.push({ path: f, sha: null, mode: '100644', type: 'blob' }); continue; }
-  const content = fs.readFileSync(f);
+  // Read the blob from the commit, not the working tree: the working tree is
+  // CRLF on Windows (core.autocrlf=true), which would push CRLF content and
+  // diverge from the local commit's LF blobs.
+  const content = execSync(`git show HEAD:${JSON.stringify(f)}`);
   const b64 = content.toString('base64');
   const blob = await api('git/blobs', { content: b64, encoding: 'base64' });
   treeEntries.push({ path: f, sha: blob.sha, mode: '100644', type: 'blob' });
