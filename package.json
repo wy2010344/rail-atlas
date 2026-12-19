@@ -11,7 +11,8 @@
     "audit": "node scripts/audit.mjs",
     "update": "node scripts/fetch_data.mjs && node scripts/fetch_osm.mjs && node scripts/build_data.mjs",
     "data:fetch": "node scripts/fetch_data.mjs",
-    "data:osm": "node scripts/fetch_osm.mjs"
+    "data:osm": "node scripts/fetch_osm.mjs",
+    "test": "node --test scripts/*.test.mjs"
   },
   "dependencies": {
     "framer-motion": "^15.0.3",

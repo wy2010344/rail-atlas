@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset, RailLine, Station, Trip } from '../types';
 import {
   CLASS_META,
+  dateKeyOf,
   fmtDuration,
   fmtTime,
   lineStationIds,
@@ -9,7 +10,10 @@ import {
   stationClasses,
   tripCalendarText,
   tripDuration,
+  tripRunsOnOrigin,
+  tripServesOn,
 } from '../lib/data';
+import { buildProfile, positionAt } from '../lib/playback';
 import { ArrowRightIcon, CloseIcon, CompassIcon, PinIcon, TrainIcon } from './Icons';
 
 /* ------------------------------------------------------------------ */
@@ -36,11 +40,19 @@ export function StationDrawer({
   onAddPin: (st: Station) => void;
 }) {
   const [limit, setLimit] = useState(40);
-  const entries = useMemo(() => {
+  const todayKey = useMemo(() => dateKeyOf(new Date()), []);
+  const [day, setDay] = useState(todayKey);
+  const dayInput = day ? `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}` : '';
+  const toInput = (k: string) => (k && k.length === 8 ? `${k.slice(0, 4)}-${k.slice(4, 6)}-${k.slice(6, 8)}` : '');
+  const allEntries = useMemo(() => {
     const list = (ds.departuresByStop.get(station.idx) || []).slice();
     list.sort((a, b) => a.dep - b.dep || ds.trips[a.t].no.localeCompare(ds.trips[b.t].no));
     return list;
   }, [ds, station.idx]);
+  const entries = useMemo(
+    () => (day ? allEntries.filter((e) => tripServesOn(ds, ds.trips[e.t], day, e.dep)) : allEntries),
+    [allEntries, ds, day],
+  );
 
   const clsCounts = stationClasses(station);
 
@@ -101,8 +113,33 @@ export function StationDrawer({
       <div className="drawer-block">
         <div className="block-head">
           <span>发车时刻表</span>
-          <span className="block-sub">{entries.length} 班图定列车</span>
+          <span className="block-sub">
+            {day ? `${entries.length} 班开行 · 图定 ${allEntries.length}` : `${entries.length} 班图定列车`}
+          </span>
         </div>
+        <div className="dep-date-row">
+          <input
+            className="date-input"
+            type="date"
+            value={dayInput}
+            min={toInput(ds.meta.start)}
+            max={toInput(ds.meta.end)}
+            onChange={(e) => {
+              setDay(e.target.value.replace(/-/g, ''));
+              setLimit(40);
+            }}
+            aria-label="发车日期"
+          />
+          <button className="mini-btn" onClick={() => setDay(todayKey)} disabled={day === todayKey}>
+            今天
+          </button>
+          {day && (
+            <button className="mini-btn" onClick={() => setDay('')} title="显示图定全部车次">
+              不限
+            </button>
+          )}
+        </div>
+        {entries.length === 0 && <div className="empty-hint">所选日期该站没有图定列车开行。</div>}
         <div className="dep-list">
           {entries.slice(0, limit).map((e) => {
             const trip = ds.trips[e.t];
@@ -141,19 +178,88 @@ export function TrainDrawer({
   tripIdx,
   onClose,
   onOpenStation,
+  onPlayhead,
 }: {
   ds: Dataset;
   tripIdx: number;
   onClose: () => void;
   onOpenStation: (id: string) => void;
+  onPlayhead?: (pos: { lon: number; lat: number } | null) => void;
 }) {
   const trip: Trip | undefined = ds.trips[tripIdx];
+  const [simTick, setSimTick] = useState(0);
+  const [minute, setMinute] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [speedIdx, setSpeedIdx] = useState(0);
+
+  // geometry may arrive from a detail tile after the drawer opens
+  useEffect(() => {
+    const unsub = ds.shapes.subscribe(() => setSimTick((t) => t + 1));
+    if (trip?.s) ds.shapes.ensureShape(trip.s);
+    return unsub;
+  }, [ds, trip?.s]);
+
+  const profile = useMemo(() => {
+    if (!trip?.s) return null;
+    const g = ds.shapes.shapeGeometry(trip.s);
+    return g ? buildProfile(ds, trip, g) : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ds, trip, simTick]);
+
+  const firstDep = trip?.st[0]?.[2] ?? 0;
+  const lastArr = trip?.st.length ? trip.st[trip.st.length - 1][1] : 0;
+  const simMin = minute ?? firstDep;
+  // Speed is expressed as "whole trip in N seconds" so both short and long
+  // trains stay watchable; `speed` is minutes of timetable per second.
+  const duration = Math.max(1, lastArr - firstDep);
+  const speedChoices = [30, 12, 4].map((sec) => ({ label: `全程 ${sec} 秒`, rate: duration / sec }));
+  const speed = speedChoices[speedIdx]?.rate ?? duration / 12;
+
+  useEffect(() => {
+    if (!playing || !trip) return;
+    let last = performance.now();
+    let raf = 0;
+    const step = (now: number) => {
+      const dt = Math.min(0.25, (now - last) / 1000);
+      last = now;
+      setMinute((m) => {
+        const cur = (m ?? firstDep) + dt * speed;
+        if (cur >= lastArr) {
+          setPlaying(false);
+          return lastArr;
+        }
+        return cur;
+      });
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, speed, trip, firstDep, lastArr]);
+
+  useEffect(() => {
+    if (!trip || !onPlayhead) return;
+    if (minute == null) {
+      onPlayhead(null);
+      return;
+    }
+    const pos = positionAt(ds, trip, profile, minute);
+    onPlayhead(pos ? { lon: pos.lon, lat: pos.lat } : null);
+  }, [ds, trip, profile, minute, onPlayhead]);
+
+  useEffect(
+    () => () => {
+      onPlayhead?.(null);
+    },
+    [onPlayhead],
+  );
+
   if (!trip) return null;
   const first = trip.st[0];
   const last = trip.st[trip.st.length - 1];
   const origin = ds.stationByIdx.get(first[0]);
   const dest = ds.stationByIdx.get(last[0]);
   const cal = trip.k >= 0 ? ds.calendars[trip.k] : [];
+  const runsToday = trip.k < 0 ? null : tripRunsOnOrigin(ds, trip, dateKeyOf(new Date()));
 
   return (
     <aside className="drawer" key="train-drawer">
@@ -180,9 +286,84 @@ export function TrainDrawer({
         <span className="pill pill-strong">停站 {trip.st.length} 站</span>
         <span className="pill">全程 {fmtDuration(tripDuration(trip))}</span>
         <span className="pill">开行 {cal.length} 天</span>
+        {runsToday === true && <span className="pill pill-strong">今日开行</span>}
+        {runsToday === false && <span className="pill">今日停运</span>}
       </div>
       <div className="cal-line">
         开行日期：{tripCalendarText(ds, trip)}（快照 {ds.meta.feed_version}）
+      </div>
+
+      <div className="drawer-block sim-block">
+        <div className="block-head">
+          <span>运行模拟</span>
+          <span className="block-sub">
+            {fmtTime(simMin)} · {simMin >= lastArr ? '已到达' : simMin <= firstDep ? '待发' : '运行中'}
+            {profile ? '' : ' · 径路加载中'}
+          </span>
+        </div>
+        <div className="sim-controls">
+          <button
+            className="primary-btn sim-play"
+            onClick={() => {
+              if (playing) {
+                setPlaying(false);
+                return;
+              }
+              if (minute == null || minute >= lastArr) setMinute(firstDep);
+              setPlaying(true);
+            }}
+          >
+            {playing ? '暂停' : '播放'}
+          </button>
+          <div className="pref-seg sim-speed" role="group" aria-label="模拟速度">
+            {speedChoices.map((s, i) => (
+              <button
+                key={s.label}
+                className={`pref-btn ${speedIdx === i ? 'is-on' : ''}`}
+                onClick={() => setSpeedIdx(i)}
+                aria-pressed={speedIdx === i}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <input
+          className="sim-slider"
+          type="range"
+          min={firstDep}
+          max={lastArr}
+          step={1}
+          value={Math.round(simMin)}
+          onChange={(e) => {
+            setPlaying(false);
+            setMinute(Number(e.target.value));
+          }}
+          aria-label="模拟时刻"
+        />
+        <div className="sim-info">
+          {simMin >= lastArr ? (
+            <>已到达 {dest?.name || '终点'}</>
+          ) : (
+            (() => {
+              let nextIdx = trip.st.length - 1;
+              for (let i = 0; i < trip.st.length - 1; i++) {
+                if (simMin <= trip.st[i + 1][1]) {
+                  nextIdx = i + 1;
+                  break;
+                }
+              }
+              const nextSt = ds.stationByIdx.get(trip.st[nextIdx][0]);
+              const arr = trip.st[nextIdx][1];
+              return (
+                <>
+                  下一站 <strong>{nextSt?.name || '—'}</strong> · {fmtTime(arr)} 到达（还有{' '}
+                  {fmtDuration(Math.max(0, arr - simMin))}）
+                </>
+              );
+            })()
+          )}
+        </div>
       </div>
 
       <div className="drawer-block">

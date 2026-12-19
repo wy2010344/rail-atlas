@@ -21,7 +21,11 @@
 - **行程查询**
   - 任意两站之间的图定**直达**车次列表，支持「普速优先 · 省钱」（默认，按 普速 → 城际 → 动车 → 高铁 分组，再按出发时间）与「最快优先」（按出发时间）两种排序，可展开全部
   - 自动推荐**一次换乘**方案（同站换乘，普速优先模式下优先保留全程普速的方案，最快模式比较总用时，展示换乘站、停留时间与两段车次）
+  - **按出发日期过滤**：默认只看所选日期当天开行的车次（依据时刻表开行日历，跨零点按次日记），可选「今天」或「不限」查看图定全部车次；车站详情里的发车时刻表同样可按日期筛选
   - 点击任意方案直接在地图上高亮该车次的完整径路与停站，并打开停站时刻表
+  - **车次运行模拟**：车次抽屉里可播放列车沿真实径路行驶的动画（全程 30 / 12 / 4 秒三档，可拖动时刻滑块），同步显示当前时刻、下一站与剩余时间
+- **分享链接**
+  - 当前地图视野、标签页、车次类型与叠放顺序、车站门槛、选中的车站/车次/线路都会编码进 URL hash（如 `#v=113.264,23.129,9&tab=explore&st=IZQ`），复制地址即可复现同一画面；粘贴新链接会直接应用
 - **自定义**
   - 地图取点添加图钉标记，可改名、改色、写备注、拖拽调整位置
   - 导入自己的 GeoJSON 图层（点/线/面，WGS84，≤2MB），可开关显示、改色、缩放到图层
@@ -60,8 +64,8 @@ npm run dev        # 开发预览 http://127.0.0.1:5173
 npm run build && npm run preview   # 生产构建后 http://127.0.0.1:4173
 ```
 
-> 数据文件在 `public/data/`（约 20MB），必须通过 HTTP 服务访问，不能直接双击 `index.html`。
-> 首次打开先加载约 4MB 的站点与时刻表（页面即可交互），23MB 的线路径路几何在首屏后异步补齐；底图矢量瓦片来自 `tiles.openfreemap.org`，需要联网。
+> 数据文件是构建产物，不随仓库提交（`public/data/` 已加入 `.gitignore`）。首次克隆后先运行 `npm run data`（本地已有 `data/raw/` 输入时）或 `npm run update`（自动下载 GTFS 与 OSM），生成 `public/data/` 后再启动；线上部署由 CI 自动完成这一步。
+> 首次打开只加载约 4MB 的站点与时刻表 + 约 0.5MB（gzip）的全国概览径路，页面即可交互；放大到 5.5 级后按当前视野的 2° 网格分片按需加载细节径路（`public/data/shapes/<x>_<y>.json`），不再一次性下载 24MB。底图矢量瓦片来自 `tiles.openfreemap.org`，需要联网。
 
 ## 安装到手机（PWA）与离线
 
@@ -78,11 +82,13 @@ npm run build && npm run preview   # 生产构建后 http://127.0.0.1:4173
 
 本项目已部署到 GitHub Pages：**https://wy2010344.github.io/rail-atlas/**
 
-`.github/workflows/deploy.yml` 会在每次推送到 `main` 分支后自动构建并发布。构建使用相对路径（`vite.config.ts` 中的 `base: './'`），所以在本地根目录和 Pages 子路径下都能正常读取数据文件。若想改成自定义域名或个人主页地址，只需调整仓库名 / `base` 并重新推送。
+`.github/workflows/deploy.yml` 会在每次推送到 `main` 分支后自动完成：下载上游 GTFS → 拉取 OSM 线网输入（`data-inputs` Release 附件 `osm_railways.json`）→ `npm run data` 生成数据 → `npm run audit -- --strict` 体检 → `npm test` 数据完整性测试 → `npm run build` → 发布 Pages。构建使用相对路径（`vite.config.ts` 中的 `base: './'`），所以在本地根目录和 Pages 子路径下都能正常读取数据文件。若想改成自定义域名或个人主页地址，只需调整仓库名 / `base` 并重新推送。
+
+> 本地/CI 想手动重新生成数据时，`data/raw/` 需要 `output_gtfs.zip`、`lines.json`（`npm run data:fetch`）与 `osm_railways.json`（`npm run data:osm`，或从 Release 附件下载）。`data/raw/` 不进仓库。
 
 ## 更新数据
 
-时刻数据由 [wensimehrp/chinese-railway-gtfs](https://github.com/wensimehrp/chinese-railway-gtfs) 每日发布（CC BY 4.0）。仓库已内置 `20261215` 快照的处理结果，想更新时：
+时刻数据由 [wensimehrp/chinese-railway-gtfs](https://github.com/wensimehrp/chinese-railway-gtfs) 每日发布（CC BY 4.0）。数据产物不进仓库，本地或 CI 用下面的命令重建：
 
 ```bash
 npm run update         # 一条命令：下载 GTFS + 更新 OSM 缓存 + 重新生成 public/data/*（全 Node/JS）
@@ -91,7 +97,8 @@ npm run data:fetch     # 下载最新 release 的 output_gtfs.zip + lines.json �
                        # 默认走 gh-proxy.com 加速；GH_PROXY= npm run data:fetch 可直连 GitHub
 npm run data:osm       # 下载并缓存 OSM 铁路线网到 data/raw/（手动更新，加 --refresh 强制重下）
 npm run data           # 运行 scripts/build_data.mjs，重新生成 public/data/*
-npm run audit          # 只读检查上游 GTFS 的时刻 / 坐标 / shape_id 异常，写 data/raw/audit_report.json
+npm run audit          # 只读检查上游 GTFS 的时刻 / 坐标 / shape_id 异常，写 data/raw/audit_report.json（--strict 有严重错误时退出码 1）
+npm test               # 校验生成数据的不变量（站点/车次/日历/分片索引完整性）
 npm run build          # 重新构建
 ```
 
@@ -107,9 +114,10 @@ npm run build          # 重新构建
    - 自动修复 `stop_times` 跨午夜到达被多算 24 小时（81 处）、终到站出发时刻早于到达（95 处）、始发站到达≠出发（3 处）
    - 合并 25 组同名重复电报码（如成都东 ICW / WEI），车站数 3,292 → 3,267
 2. 读取 327MB、8739 条原始 `shapes.txt` 时校验每条 shape 与所引用车次的首末站和里程是否匹配：上游存在 shape_id 串线（如 G12 沈阳北—北京引用了上海虹桥—北京南的 shape、C830 广州东引用了新疆的 shape），不匹配的 377 个车次丢弃错误 shape、改走 OSM 推算；通过校验的路径用 Douglas–Peucker（容差 0.004°，约 400m）简化，同一径路被多种车次等级共用时按等级拆成多条要素
-3. 为上游 `shape_id` 为空或 shape 校验失败的 1,821 个车次（约 15%，主要是 2026 年改号车次、新线与上游串线车次）推算径路：把车站吸附到 OSM 铁路线网（`scripts/fetch_osm.mjs` 缓存的 OpenStreetMap 主干线与双线渡线 crossover，ODbL 许可）后做最短路；没有 OSM 缓存时退回用 GTFS 已有径路提取的线网。吸附时按“线段”建空间索引、车站接入站场 1km 内所有股道，并保留 OSM 共用的道岔/接轨点，避免双线上下行被拆成两条互不连通的链。OSM 有缺口时（例如成昆复线西昌—成都未绘制的隧道段），先从其他车次**校验通过**的 shape 中借用同一区间的真实线位（本次借用 18 段），不再退化成站间直线。剩余站间直线只出现在 GTFS 与 OSM 都没有曲线的区间（中老铁路老挝段）。结果以 `est-*` 编号写入 `shapes.geojson`，`trips.json` 的 `s` 字段指向它们
+3. 为上游 `shape_id` 为空或 shape 校验失败的 1,821 个车次（约 15%，主要是 2026 年改号车次、新线与上游串线车次）推算径路：把车站吸附到 OSM 铁路线网（`scripts/fetch_osm.mjs` 缓存的 OpenStreetMap 主干线与双线渡线 crossover，ODbL 许可）后做最短路；没有 OSM 缓存时退回用 GTFS 已有径路提取的线网。吸附时按“线段”建空间索引、车站接入站场 1km 内所有股道，并保留 OSM 共用的道岔/接轨点，避免双线上下行被拆成两条互不连通的链。OSM 有缺口时（例如成昆复线西昌—成都未绘制的隧道段），先从其他车次**校验通过**的 shape 中借用同一区间的真实线位（本次借用 18 段），不再退化成站间直线。剩余站间直线只出现在 GTFS 与 OSM 都没有曲线的区间；`fetch_osm.mjs` 的抓取范围已补上中老铁路老挝段（`laos-n` / `laos-se` / `laos-w` 三个网格），全部 1,821 个推算车次现已 0 段站间直线（`straight 0 legs`）。结果以 `est-*` 编号写入径路几何
 4. 解析 `lines.json` 得到 759 条线路的站点/里程/交汇线路目录
 5. 输出 `meta.json` 统计与数据署名
+6. 径路几何输出三份：`shapes-lite.geojson`（全国概览，Douglas–Peucker 容差 0.03°、坐标保留 2 位小数，约 5MB / gzip 0.5MB）、`shapes/<x>_<y>.json`（按 2° 网格切分的细节分片，跨网格的折线在边界点处衔接）、`shapes-index.json`（分片列表与 `sid → 分片` 映射，供前端按视野/按车次加载）
 
 ## 目录结构
 
@@ -119,9 +127,11 @@ railmap/
 ├─ package.json
 ├─ vite.config.ts
 ├─ public/
-│  ├─ data/                   # 构建产物直接读取的数据（由脚本生成）
+│  ├─ data/                   # 构建产物（不进 git，由 scripts/build_data.mjs 生成）
 │  │  ├─ stations.geojson     # 3267 座车站点要素
-│  │  ├─ shapes.geojson       # 9920 条运行径路（8494 条原始径路按等级拆分 + 1426 条推算）
+│  │  ├─ shapes-lite.geojson  # 9920 条运行径路的全国概览（简化）
+│  │  ├─ shapes-index.json    # 分片索引 + 径路 id → 分片映射
+│  │  ├─ shapes/              # 2° 网格细节分片（约 220 个，按视野加载）
 │  │  ├─ trips.json           # 12101 班车次 + 停站时刻 + 开行日历（紧凑格式）
 │  │  ├─ lines.json           # 759 条命名线路目录
 │  │  └─ meta.json            # 快照信息、统计、署名
@@ -129,6 +139,7 @@ railmap/
 │  └─ icons/                  # 192/512/180/maskable 图标与 SVG 源
 ├─ scripts/
 │  ├─ build_data.mjs          # 数据管道（Node/JS）
+│  ├─ data.test.mjs           # 数据完整性测试（node:test）
 │  ├─ station_coords.json     # 39 座车站的坐标修正表
 │  ├─ upstream_fixes.json     # 确认有误的上游班次覆盖表（停站/终到站）
 │  ├─ audit.mjs               # 上游 GTFS 只读体检脚本（npm run audit）
@@ -140,8 +151,10 @@ railmap/
 │  ├─ styles.css              # 手写主题（CSS 变量 + 组件样式 + 响应式）
 │  ├─ sw.ts                   # Service Worker 源码（Workbox 策略，构建为 dist/sw.js）
 │  ├─ lib/
-│  │  ├─ data.ts              # 数据加载/索引、搜索、格式化、颜色与文案
-│  │  └─ journey.ts           # 直达 + 一次换乘算法
+│  │  ├─ data.ts              # 数据加载/索引、搜索、格式化、开行日历判断、颜色与文案
+│  │  ├─ shapes.ts            # 径路分片仓库：概览/细节按需加载、按 sid 拼接几何
+│  │  ├─ playback.ts          # 列车运行模拟：站点到径路的里程映射与位置插值
+│  │  └─ journey.ts           # 直达 + 一次换乘算法（支持按出发日期过滤）
 │  └─ components/
 │     ├─ MapView.tsx          # MapLibre 地图、图层、聚焦、图钉、自定义图层渲染
 │     ├─ SearchBox.tsx        # 顶部统一搜索
@@ -183,13 +196,13 @@ railmap/
 ## 已知限制
 
 - 普速列车站已按 2026 年新图处理：例如成都的普速车主要在 2026-10-30 启用的**成都龙泉驿**站始发终到，成都东/成都西/成都南以动车组为主，查普速行程时请选对应车站
-- 时刻表是**图定计划**：行程查询不区分各车次的具体开行日期，也不含余票、实时票价、实时晚点；「普速优先」用车次等级近似票价（普速 Z/N/V < 城际 C < 动车 D < 高铁 G），同一等级内的实际票价仍可能有差异，购票请以 12306 为准
+- 时刻表是**图定计划**：行程查询与车站时刻表已按开行日历过滤所选日期（跨零点按次日记），但仍不含余票、实时票价、实时晚点；「普速优先」用车次等级近似票价（普速 Z/N/V < 城际 C < 动车 D < 高铁 G），同一等级内的实际票价仍可能有差异，购票请以 12306 为准
 - 线路几何是按车次运行径路绘制的简化折线（容差约 400m），不是精确轨道图；同一径路不同车次会重叠
-- 上游未提供径路或 shape 校验不通过（串线）的 1,821 个车次（约 15%）使用推算径路：吸附到 OSM 铁路线网后按真实线位绘制（车次抽屉标注「推算径路」）；OSM 缺口会从其他车次校验通过的 shape 借用真实线位（成昆复线、琼州海峡轮渡等 18 段），仅 GTFS 与 OSM 都没有曲线的中老铁路老挝段仍为站间直线
+- 上游未提供径路或 shape 校验不通过（串线）的 1,821 个车次（约 15%）使用推算径路：吸附到 OSM 铁路线网后按真实线位绘制（车次抽屉标注「推算径路」）；OSM 缺口会从其他车次校验通过的 shape 借用真实线位（成昆复线、琼州海峡轮渡等 18 段），中老铁路老挝段已补入 OSM 抓取网格，目前全部车次都沿真实线位绘制、无站间直线
 - 线条粗细暗示班次频率：同一径路每日车次越多线越粗
 - 线路目录来自单独的线路资料，少数站名与时刻表站名不一致时，地图只高亮能匹配到坐标的车站（抽屉中会显示实际高亮数量）
 - 自定义标记与 GeoJSON 图层只存在当前浏览器的 `localStorage`（上限约 5MB），换设备/清缓存前请先“导出”
-- 为了控制体积，时刻表未内嵌各日开行标记的逐日过滤；完整开行日历可在 `trips.json` 的 `k` 字段 + `cal` 数组中查到
+- 完整开行日历保存在 `trips.json` 的 `k` 字段 + `cal` 数组中；开行日期过滤在浏览器内按 `Set` 查表完成
 - 底图瓦片依赖 `tiles.openfreemap.org` 网络连通；若底图加载慢，铁路线路、车站与所有交互功能仍会正常工作
 - PWA 离线仅在联网访问过之后可用，且底图瓦片只缓存已浏览区域（上限 450 张）；清除站点数据会同时清掉离线缓存与自定义标记，自定义标记请先导出备份
 - Service Worker 的数据缓存采用「先返回缓存、后台更新」：更新数据快照后首次打开可能看到上一版，再刷新一次即更新为最新数据

@@ -1,3 +1,5 @@
+import type { ShapeStore } from './lib/shapes';
+
 export type TrainClass = 'G' | 'D' | 'C' | 'P';
 export type Theme = 'dark' | 'light';
 
@@ -90,7 +92,9 @@ export interface Dataset {
   lines: RailLine[];
   provinces: string[];
   calendars: string[][];
-  shapes: any;
+  /** Same calendars as Sets for O(1) operating-date checks. */
+  calSets: Set<string>[];
+  shapes: ShapeStore;
 }
 
 export interface CustomMarker {

@@ -1,5 +1,5 @@
 import type { Dataset, TrainClass } from '../types';
-import { CLASS_RANK } from './data';
+import { CLASS_RANK, addDaysKey, tripRunsOnOrigin, tripServesOn } from './data';
 
 export type JourneyPref = 'cheap' | 'fast';
 
@@ -39,11 +39,12 @@ export interface JourneyResult {
 const MIN_WAIT = 12; // minutes, shortest plausible same-station transfer
 const MAX_WAIT = 360; // minutes, cap transfer waiting
 
-function findAfter(ds: Dataset, depIdx: number, targetIdx: number): Leg[] {
+function findAfter(ds: Dataset, depIdx: number, targetIdx: number, dayKey?: string): Leg[] {
   const out: Leg[] = [];
   const entries = ds.departuresByStop.get(depIdx) || [];
   for (const e of entries) {
     const trip = ds.trips[e.t];
+    if (dayKey && !tripServesOn(ds, trip, dayKey, e.dep)) continue;
     for (let pos = e.pos + 1; pos < trip.st.length; pos++) {
       const s = trip.st[pos];
       if (s[0] === targetIdx) {
@@ -73,11 +74,12 @@ export function planJourney(
   fromIdx: number,
   toIdx: number,
   pref: JourneyPref = 'cheap',
+  dayKey?: string,
 ): JourneyResult {
   if (fromIdx === toIdx || fromIdx == null || toIdx == null) return { direct: [], transfers: [] };
 
   // ---------- direct ----------
-  const directAll = findAfter(ds, fromIdx, toIdx);
+  const directAll = findAfter(ds, fromIdx, toIdx, dayKey);
   if (pref === 'cheap') {
     // cheapest class first (P → C → D → G), then by departure time
     directAll.sort((a, b) => legCost(a.c) - legCost(b.c) || a.dep - b.dep || a.dur - b.dur);
@@ -136,6 +138,7 @@ export function planJourney(
   const entriesA = ds.departuresByStop.get(fromIdx) || [];
   for (const eA of entriesA) {
     const tripA = ds.trips[eA.t];
+    if (dayKey && !tripServesOn(ds, tripA, dayKey, eA.dep)) continue;
     for (let j = eA.pos + 1; j < tripA.st.length; j++) {
       const hub = tripA.st[j][0];
       if (hub === toIdx) continue;
@@ -152,6 +155,11 @@ export function planJourney(
         if (c2.dep < arrHub) shift = 1440;
         const wait = c2.dep + shift - arrHub;
         if (wait < MIN_WAIT || wait > MAX_WAIT) continue;
+        if (dayKey) {
+          // tripB's origin date = query date - day offset of A at fromIdx + day shift
+          const originB = addDaysKey(dayKey, -Math.floor(eA.dep / 1440) + Math.floor(shift / 1440));
+          if (!tripRunsOnOrigin(ds, tripB, originB)) continue;
+        }
         const arrB = c2.arr + shift;
         if (arrB <= arrHub) continue;
         const total = arrB - depA;

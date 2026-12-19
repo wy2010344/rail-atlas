@@ -30,6 +30,25 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Fetch upstream GTFS
+        run: npm run data:fetch
+        env:
+          GH_PROXY: ''
+
+      - name: Download OSM rail network input
+        run: gh release download data-inputs --pattern osm_railways.json --dir data/raw --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build dataset
+        run: npm run data
+
+      - name: Audit upstream data
+        run: npm run audit -- --strict
+
+      - name: Test
+        run: npm test
+
       - name: Build
         run: npm run build
 

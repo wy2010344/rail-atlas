@@ -1,4 +1,5 @@
 import type { Dataset, DepEntry, LineStation, Meta, RailLine, Station, Timetable, TrainClass, Trip } from '../types';
+import { ShapeStore, type ShapesIndex } from './shapes';
 
 export const CLASS_KEYS: TrainClass[] = ['G', 'D', 'C', 'P'];
 
@@ -23,18 +24,17 @@ async function getJSON<T>(name: string): Promise<T> {
   return (await r.json()) as T;
 }
 
-export async function loadDataset(
-  onProgress?: (msg: string, pct: number) => void,
-  onShapes?: (shapes: any) => void,
-): Promise<Dataset> {
-  // Core data (~4MB) is enough for the first render. The 23MB shapes file is
-  // fetched after the app shell is on screen so it cannot block startup.
+export async function loadDataset(onProgress?: (msg: string, pct: number) => void): Promise<Dataset> {
+  // Core data (~4MB) is enough for the first render. Shape geometry is tiled:
+  // a small index ships with the core, the simplified overview is fetched in
+  // the background, and detail tiles are loaded on demand by the map.
   onProgress?.('读取站点与时刻表…', 8);
-  const [meta, stationsRaw, linesRaw, timetable] = await Promise.all([
+  const [meta, stationsRaw, linesRaw, timetable, shapesIndex] = await Promise.all([
     getJSON<Meta>('meta.json'),
     getJSON<any>('stations.geojson'),
     getJSON<RailLine[]>('lines.json'),
     getJSON<Timetable>('trips.json'),
+    getJSON<ShapesIndex>('shapes-index.json'),
   ]);
   onProgress?.('建立站点与车次索引…', 70);
 
@@ -114,20 +114,13 @@ export async function loadDataset(
     lines: linesRaw,
     provinces: Array.from(provinces).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN')),
     calendars: timetable.cal,
-    shapes: { type: 'FeatureCollection', features: [] },
+    calSets: timetable.cal.map((c) => new Set(c)),
+    shapes: new ShapeStore(shapesIndex),
   };
 
-  // Fetch the large geometry file only when the browser is idle. The caller
-  // patches it into the live dataset, so the map gains lines without a reload.
-  if (onShapes) {
-    const fetchShapes = () => {
-      getJSON<any>('shapes.geojson')
-        .then(onShapes)
-        .catch((e) => console.warn('线路径路加载失败:', e));
-    };
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(fetchShapes, { timeout: 1200 });
-    else setTimeout(fetchShapes, 0);
-  }
+  // Fetch the simplified national overview once the browser is idle. The map
+  // subscribes to the store, so lines appear without a reload.
+  dataset.shapes.start();
 
   return dataset;
 }
@@ -148,6 +141,31 @@ export function fmtDuration(mins: number): string {
   const m = Math.round(mins % 60);
   if (h <= 0) return `${m} 分`;
   return `${h} 小时 ${m} 分`;
+}
+
+export function dateKeyOf(d: Date): string {
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Shift a YYYYMMDD key by whole days (local calendar). */
+export function addDaysKey(key: string, days: number): string {
+  const d = new Date(+key.slice(0, 4), +key.slice(4, 6) - 1, +key.slice(6, 8));
+  d.setDate(d.getDate() + days);
+  return dateKeyOf(d);
+}
+
+/**
+ * Whether a trip operates on its own origin date. Trips without a calendar
+ * entry (k < 0) are treated as running every day.
+ */
+export function tripRunsOnOrigin(ds: Dataset, trip: Trip, originKey: string): boolean {
+  if (trip.k < 0) return true;
+  return ds.calSets[trip.k]?.has(originKey) ?? false;
+}
+
+/** Whether a trip serves a stop at `minute` (trip clock) on calendar date `dayKey`. */
+export function tripServesOn(ds: Dataset, trip: Trip, dayKey: string, minute: number): boolean {
+  return tripRunsOnOrigin(ds, trip, addDaysKey(dayKey, -Math.floor(minute / 1440)));
 }
 
 export function fmtDate(d: string): string {

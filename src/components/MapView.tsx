@@ -115,6 +115,8 @@ export interface MapHandle {
   flyTo: (lon: number, lat: number, zoom?: number) => void;
   fitBounds: (bounds: [number, number, number, number], maxZoom?: number) => void;
   resetView: () => void;
+  /** Move the simulated-train dot; pass null to hide it. */
+  setPlayhead: (lon: number | null, lat?: number) => void;
 }
 
 interface Props {
@@ -127,6 +129,9 @@ interface Props {
   markers: CustomMarker[];
   overlays: CustomOverlay[];
   addMode: boolean;
+  /** Initial camera from a shared link; falls back to the default home view. */
+  initialView?: { center: [number, number]; zoom: number } | null;
+  onViewChange?: (center: [number, number], zoom: number) => void;
   onSelectStation: (id: string) => void;
   onSelectTrain: (tripIdx: number) => void;
   onAddMarker: (lon: number, lat: number) => void;
@@ -153,8 +158,7 @@ function computeFocusFeatures(ds: Dataset, focus: MapFocus): { line: any; statio
   if (focus.kind === 'train') {
     const trip = ds.trips[focus.tripIdx];
     if (!trip) return { line, stations };
-    const shapeFeat = (ds.shapes.features as any[]).find((f) => f.properties.sid === trip.s);
-    let geometry: any = shapeFeat ? shapeFeat.geometry : null;
+    let geometry: any = trip.s ? ds.shapes.shapeGeometry(trip.s) : null;
     if (!geometry) {
       const coords = trip.st
         .map((s) => {
@@ -190,6 +194,8 @@ function computeFocusFeatures(ds: Dataset, focus: MapFocus): { line: any; statio
   return { line, stations };
 }
 
+const RAIL_LAYER_IDS = CLASS_KEYS.flatMap((c) => [`rail-${c}`, `rail-lite-${c}`]);
+
 const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
   const { ds, theme, visibleClasses, layerOrder, minDep, focus, markers, overlays, addMode } = props;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -215,12 +221,14 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
   dsRef.current = ds;
   const layerOrderRef = useRef(layerOrder);
   layerOrderRef.current = layerOrder;
+  const initialViewRef = useRef(props.initialView);
   const cbRef = useRef({
     onSelectStation: props.onSelectStation,
     onSelectTrain: props.onSelectTrain,
     onAddMarker: props.onAddMarker,
     onMoveMarker: props.onMoveMarker,
     onSelectMarker: props.onSelectMarker,
+    onViewChange: props.onViewChange,
   });
   cbRef.current = {
     onSelectStation: props.onSelectStation,
@@ -228,6 +236,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     onAddMarker: props.onAddMarker,
     onMoveMarker: props.onMoveMarker,
     onSelectMarker: props.onSelectMarker,
+    onViewChange: props.onViewChange,
   };
 
   // ---------- helpers (stable closures reading refs) ----------
@@ -254,9 +263,9 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     const map = mapRef.current;
     if (!map) return;
     for (const c of CLASS_KEYS) {
-      const id = `rail-${c}`;
-      if (map.getLayer(id)) {
-        map.setFilter(id, visibleRef.current[c] ? ['==', ['get', 'cls'], c] : ['==', ['get', 'cls'], '__none__']);
+      const filter: any = visibleRef.current[c] ? ['==', ['get', 'cls'], c] : ['==', ['get', 'cls'], '__none__'];
+      for (const id of [`rail-${c}`, `rail-lite-${c}`]) {
+        if (map.getLayer(id)) map.setFilter(id, filter);
       }
     }
     // Station counts follow the currently enabled classes: a station is shown only if
@@ -288,7 +297,12 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
   const applyFocus = () => {
     const map = mapRef.current;
     if (!map) return;
-    const { line, stations } = computeFocusFeatures(dsRef.current, focusRef.current);
+    const f = focusRef.current;
+    if (f?.kind === 'train') {
+      const trip = dsRef.current.trips[f.tripIdx];
+      if (trip?.s) dsRef.current.shapes.ensureShape(trip.s);
+    }
+    const { line, stations } = computeFocusFeatures(dsRef.current, f);
     const ls = map.getSource('focus-line') as maplibregl.GeoJSONSource | undefined;
     const ss = map.getSource('focus-stations') as maplibregl.GeoJSONSource | undefined;
     if (ls) ls.setData(line as any);
@@ -315,11 +329,13 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
 
     try {
       // ---- sources ----
-      map.addSource('shapes', { type: 'geojson', data: d.shapes });
+      map.addSource('shapes', { type: 'geojson', data: d.shapes.detailFC() });
+      map.addSource('shapes-lite', { type: 'geojson', data: d.shapes.liteFC() });
       map.addSource('stations', { type: 'geojson', data: stationsFCRef.current });
       map.addSource('user-overlays', { type: 'geojson', data: EMPTY_FC as any });
       map.addSource('focus-line', { type: 'geojson', data: EMPTY_LINE as any });
       map.addSource('focus-stations', { type: 'geojson', data: EMPTY_STATIONS as any });
+      map.addSource('playhead', { type: 'geojson', data: EMPTY_FC as any });
     } catch (err) {
       console.warn('addSource failed', err);
     }
@@ -341,27 +357,40 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     // thicker line = more daily trains on that path (`n` = number of trips)
     const fw = (base: number, step: number) =>
       ['+', ['*', ['min', ['coalesce', ['get', 'n'], 1], 20], step], base];
+    const detailZoom = d.shapes.detailZoom;
     for (const c of [...layerOrderRef.current].reverse()) {
       const widths = c === 'P' ? [0.85, 1.3, 2.0, 3.0, 4.2] : [0.6, 0.95, 1.6, 2.6, 3.8];
+      const paint = {
+        'line-color': colors[c],
+        'line-width': [
+          'interpolate', ['linear'], ['zoom'],
+          3, fw(widths[0], 0.05),
+          5, fw(widths[1], 0.08),
+          8, fw(widths[2], 0.11),
+          11, fw(widths[3], 0.15),
+          14, fw(widths[4], 0.2),
+        ],
+        'line-opacity': c === 'P' ? 0.96 : c === 'G' ? 0.8 : 0.78,
+      };
+      // country-scale simplified overview; the detail tiles take over at detailZoom
+      add({
+        id: `rail-lite-${c}`,
+        type: 'line',
+        source: 'shapes-lite',
+        minzoom: lineMinZoom[c],
+        maxzoom: detailZoom,
+        filter: ['==', ['get', 'cls'], c],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint,
+      });
       add({
         id: `rail-${c}`,
         type: 'line',
         source: 'shapes',
-        minzoom: lineMinZoom[c],
+        minzoom: detailZoom,
         filter: ['==', ['get', 'cls'], c],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': colors[c],
-          'line-width': [
-            'interpolate', ['linear'], ['zoom'],
-            3, fw(widths[0], 0.05),
-            5, fw(widths[1], 0.08),
-            8, fw(widths[2], 0.11),
-            11, fw(widths[3], 0.15),
-            14, fw(widths[4], 0.2),
-          ],
-          'line-opacity': c === 'P' ? 0.96 : c === 'G' ? 0.8 : 0.78,
-        },
+        paint,
       });
     }
 
@@ -553,6 +582,30 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
       },
     });
 
+    // simulated-train marker (moved imperatively during playback)
+    add({
+      id: 'playhead-halo',
+      type: 'circle',
+      source: 'playhead',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 9, 10, 18],
+        'circle-color': pal.focus,
+        'circle-opacity': 0.22,
+        'circle-blur': 0.4,
+      },
+    });
+    add({
+      id: 'playhead-dot',
+      type: 'circle',
+      source: 'playhead',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 4.5, 10, 7],
+        'circle-color': '#ffffff',
+        'circle-stroke-color': pal.focus,
+        'circle-stroke-width': 2.4,
+      },
+    });
+
     applyFilters();
     applyFocus();
     applyOverlays();
@@ -561,7 +614,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
   // ---------- init map once ----------
   useEffect(() => {
     if (!containerRef.current) return;
-    const home = homeView();
+    const home = initialViewRef.current ?? homeView();
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: styleRef.current,
@@ -581,14 +634,42 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
 
     map.on('style.load', () => setupLayers());
 
+    const store = dsRef.current.shapes;
+    const refreshShapes = () => {
+      const m = mapRef.current;
+      if (!m?.getStyle()) return;
+      (m.getSource('shapes') as maplibregl.GeoJSONSource | undefined)?.setData(store.detailFC());
+      (m.getSource('shapes-lite') as maplibregl.GeoJSONSource | undefined)?.setData(store.liteFC());
+      applyFocus();
+    };
+    const unsubShapes = store.subscribe(refreshShapes);
+    const syncViewport = () => {
+      if (!map.getStyle()) return;
+      if (map.getZoom() < store.detailZoom - 0.5) return;
+      const b = map.getBounds();
+      const pad = 0.6;
+      store.ensureCells(
+        store.cellKeysIn({
+          west: b.getWest() - pad,
+          south: b.getSouth() - pad,
+          east: b.getEast() + pad,
+          north: b.getNorth() + pad,
+        }),
+      );
+    };
+    map.on('load', syncViewport);
+    map.on('moveend', syncViewport);
+    map.on('moveend', () => {
+      const c = map.getCenter();
+      cbRef.current.onViewChange?.([c.lng, c.lat], map.getZoom());
+    });
+
     map.on('click', (e) => {
       if (addModeRef.current) {
         cbRef.current.onAddMarker(e.lngLat.lng, e.lngLat.lat);
         return;
       }
-      const layerIds = [...STATION_LAYER_IDS, 'user-circle', 'rail-G', 'rail-D', 'rail-C', 'rail-P'].filter((id) =>
-        map.getLayer(id),
-      );
+      const layerIds = [...STATION_LAYER_IDS, 'user-circle', ...RAIL_LAYER_IDS].filter((id) => map.getLayer(id));
       if (!layerIds.length) return;
       const feats = map.queryRenderedFeatures(
         [
@@ -618,7 +699,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     map.on('mousemove', (e) => {
       if (addModeRef.current) return;
       const canvas = map.getCanvas();
-      const layerIds = [...STATION_LAYER_IDS, 'rail-G', 'rail-D', 'rail-C', 'rail-P'].filter((id) => map.getLayer(id));
+      const layerIds = [...STATION_LAYER_IDS, ...RAIL_LAYER_IDS].filter((id) => map.getLayer(id));
       if (!layerIds.length) return;
       const feats = map.queryRenderedFeatures(
         [
@@ -631,6 +712,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     });
 
     return () => {
+      unsubShapes();
       markerObjsRef.current.forEach((m) => m.remove());
       markerObjsRef.current.clear();
       map.remove();
@@ -639,27 +721,15 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ---------- shapes arrive after the first paint ----------
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map?.getStyle()) return;
-    const src = map.getSource('shapes') as maplibregl.GeoJSONSource | undefined;
-    // setupLayers may not have run yet (style still loading); in that case it
-    // will read dsRef.current.shapes directly and this effect is a no-op.
-    src?.setData(ds.shapes);
-    applyFilters();
-    applyFocus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ds.shapes]);
-
   // ---------- user-controlled layer stacking ----------
   useEffect(() => {
     const map = mapRef.current;
     if (!map?.getStyle() || !map.getLayer('user-fill')) return;
     // Move bottom-to-top so the final order matches layerOrder[0] on top.
     for (const c of [...layerOrder].reverse()) {
-      const id = `rail-${c}`;
-      if (map.getLayer(id)) map.moveLayer(id, 'user-fill');
+      for (const id of [`rail-${c}`, `rail-lite-${c}`]) {
+        if (map.getLayer(id)) map.moveLayer(id, 'user-fill');
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layerOrder]);
@@ -821,6 +891,17 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     resetView() {
       const home = homeView();
       mapRef.current?.flyTo({ center: home.center, zoom: home.zoom, pitch: 0, bearing: 0 });
+    },
+    setPlayhead(lon: number | null, lat?: number) {
+      const map = mapRef.current;
+      if (!map?.getStyle()) return;
+      const src = map.getSource('playhead') as maplibregl.GeoJSONSource | undefined;
+      if (!src) return;
+      src.setData(
+        lon == null || lat == null
+          ? (EMPTY_FC as any)
+          : ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: {} } as any),
+      );
     },
   }));
 

@@ -94,15 +94,75 @@ function initialTab(): TabKey {
   return t === 'explore' || t === 'filter' || t === 'journey' || t === 'custom' ? t : 'explore';
 }
 
+/** Shareable state encoded in the URL hash: view, tab, filters, selection. */
+interface HashState {
+  v?: [number, number, number];
+  tab?: TabKey;
+  cls?: Record<TrainClass, boolean>;
+  ord?: TrainClass[];
+  dep?: number;
+  st?: string;
+  tr?: string; // "<train no>,<origin departure minute>"
+  ln?: string;
+}
+
+function parseHash(): HashState {
+  const p = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const out: HashState = {};
+  const v = (p.get('v') || '').split(',').map(Number);
+  if (v.length === 3 && v.every((n) => Number.isFinite(n))) out.v = [v[0], v[1], v[2]];
+  const t = p.get('tab');
+  if (t === 'explore' || t === 'filter' || t === 'journey' || t === 'custom') out.tab = t;
+  const cls = p.get('cls');
+  if (cls != null) {
+    const on = new Set(cls.split(',').filter(Boolean));
+    out.cls = { G: on.has('G'), D: on.has('D'), C: on.has('C'), P: on.has('P') };
+  }
+  const ord = p.get('ord')?.split(',');
+  if (ord && ord.length === 4 && CLASS_KEYS.every((c) => ord.includes(c))) out.ord = ord as TrainClass[];
+  const dep = Number(p.get('dep'));
+  if (Number.isFinite(dep) && dep > 0) out.dep = dep;
+  out.st = p.get('st') || undefined;
+  out.tr = p.get('tr') || undefined;
+  out.ln = p.get('ln') || undefined;
+  return out;
+}
+
+const HASH = parseHash();
+
+function selectionFromHash(ds: Dataset, h: HashState): { drawer: DrawerState; focus: MapFocus } | null {
+  if (h.st) {
+    const st = ds.stationById.get(h.st);
+    if (st) return { drawer: { kind: 'station', id: st.id }, focus: null };
+  }
+  if (h.tr) {
+    const [no, depStr] = h.tr.split(',');
+    const idxs = ds.tripsByNo.get(no) || [];
+    const dep = Number(depStr);
+    const idx = idxs.find((i) => ds.trips[i].st[0][2] === dep) ?? idxs[0];
+    if (idx != null) return { drawer: { kind: 'train', tripIdx: idx }, focus: { kind: 'train', tripIdx: idx } };
+  }
+  if (h.ln) {
+    const line = ds.lines.find((l) => l.name === h.ln);
+    if (line) {
+      return {
+        drawer: { kind: 'line', name: line.name },
+        focus: { kind: 'line', name: line.name, stationIds: lineStationIds(ds, line) },
+      };
+    }
+  }
+  return null;
+}
+
 export default function App() {
   const [ds, setDs] = useState<Dataset | null>(null);
   const [load, setLoad] = useState({ msg: '正在准备数据…', pct: 4 });
   const [loadErr, setLoadErr] = useState('');
 
   const [theme, setTheme] = useState<Theme>(() => lsRead<Theme>('railmap.theme', 'dark'));
-  const [tab, setTab] = useState<TabKey>(initialTab);
+  const [tab, setTab] = useState<TabKey>(() => HASH.tab ?? initialTab());
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
-    const shortcut = new URLSearchParams(window.location.search).has('tab');
+    const shortcut = new URLSearchParams(window.location.search).has('tab') || Boolean(HASH.st || HASH.tr || HASH.ln);
     return window.innerWidth >= 900 || shortcut;
   });
   const [drawer, setDrawer] = useState<DrawerState>(null);
@@ -120,16 +180,13 @@ export default function App() {
   const canInstall = !standalone && (Boolean(installPrompt) || isIOS);
 
   // 普速优先：默认只展示最便宜的普速（绿皮）连通网，高铁/动车/城际按需叠加
-  const [visibleClasses, setVisibleClasses] = useState<Record<TrainClass, boolean>>({
-    G: false,
-    D: false,
-    C: false,
-    P: true,
-  });
-  const [layerOrder, setLayerOrder] = useState<TrainClass[]>(() =>
-    normalizeLayerOrder(lsRead<unknown>('railmap.layerOrder', DEFAULT_LAYER_ORDER)),
+  const [visibleClasses, setVisibleClasses] = useState<Record<TrainClass, boolean>>(
+    () => HASH.cls ?? { G: false, D: false, C: false, P: true },
   );
-  const [minDep, setMinDep] = useState(0);
+  const [layerOrder, setLayerOrder] = useState<TrainClass[]>(() =>
+    normalizeLayerOrder(HASH.ord ?? lsRead<unknown>('railmap.layerOrder', DEFAULT_LAYER_ORDER)),
+  );
+  const [minDep, setMinDep] = useState(() => HASH.dep ?? 0);
 
   const [fromIdx, setFromIdx] = useState<number | null>(null);
   const [toIdx, setToIdx] = useState<number | null>(null);
@@ -142,6 +199,11 @@ export default function App() {
   const mapRef = useRef<MapHandle>(null);
   const tabContentRef = useRef<HTMLDivElement>(null);
   const toastTimer = useRef<number | undefined>(undefined);
+  const initialViewRef = useRef<{ center: [number, number]; zoom: number } | null>(
+    HASH.v ? { center: [HASH.v[0], HASH.v[1]], zoom: HASH.v[2] } : null,
+  );
+  const viewRef = useRef<[number, number, number] | null>(HASH.v ?? null);
+  const hashTimer = useRef<number | undefined>(undefined);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -152,18 +214,11 @@ export default function App() {
   // ---------- load data ----------
   useEffect(() => {
     let alive = true;
-    let earlyShapes: any = null;
-    loadDataset(
-      (msg, pct) => {
-        if (alive) setLoad({ msg, pct });
-      },
-      (shapes) => {
-        earlyShapes = shapes;
-        if (alive) setDs((prev) => (prev ? { ...prev, shapes } : prev));
-      },
-    )
+    loadDataset((msg, pct) => {
+      if (alive) setLoad({ msg, pct });
+    })
       .then((data) => {
-        if (alive) setDs(earlyShapes ? { ...data, shapes: earlyShapes } : data);
+        if (alive) setDs(data);
       })
       .catch((e) => {
         if (alive) setLoadErr(String(e?.message || e));
@@ -171,6 +226,82 @@ export default function App() {
     return () => {
       alive = false;
     };
+  }, []);
+
+  // Apply the selection encoded in a shared link once data is ready.
+  const pendingSelRef = useRef<{ st?: string; tr?: string; ln?: string } | null>(
+    HASH.st || HASH.tr || HASH.ln ? { st: HASH.st, tr: HASH.tr, ln: HASH.ln } : null,
+  );
+  useEffect(() => {
+    if (!ds || !pendingSelRef.current) return;
+    const sel = selectionFromHash(ds, pendingSelRef.current);
+    pendingSelRef.current = null;
+    if (sel) {
+      setDrawer(sel.drawer);
+      setFocus(sel.focus);
+    }
+  }, [ds]);
+
+  // Keep the URL hash in sync so the current view / filters / selection can be shared.
+  const writeHash = useCallback(() => {
+    const p = new URLSearchParams();
+    const v = viewRef.current;
+    if (v) p.set('v', `${v[0].toFixed(3)},${v[1].toFixed(3)},${v[2].toFixed(2)}`);
+    p.set('tab', tab);
+    p.set('cls', CLASS_KEYS.filter((c) => visibleClasses[c]).join(','));
+    p.set('ord', layerOrder.join(','));
+    if (minDep > 0) p.set('dep', String(minDep));
+    if (drawer?.kind === 'station') p.set('st', drawer.id);
+    else if (drawer?.kind === 'train') {
+      const tr = ds?.trips[drawer.tripIdx];
+      if (tr) p.set('tr', `${tr.no},${tr.st[0][2]}`);
+    } else if (drawer?.kind === 'line') p.set('ln', drawer.name);
+    const next = '#' + p.toString();
+    if (window.location.hash !== next) window.history.replaceState(null, '', next);
+  }, [tab, visibleClasses, layerOrder, minDep, drawer, ds]);
+
+  useEffect(() => {
+    window.clearTimeout(hashTimer.current);
+    hashTimer.current = window.setTimeout(writeHash, 250);
+  }, [writeHash]);
+
+  const handleViewChange = useCallback(
+    (center: [number, number], zoom: number) => {
+      viewRef.current = [center[0], center[1], zoom];
+      window.clearTimeout(hashTimer.current);
+      hashTimer.current = window.setTimeout(writeHash, 400);
+    },
+    [writeHash],
+  );
+
+  // Pasting another shared link into the same tab applies it live.
+  useEffect(() => {
+    const onHash = () => {
+      const h = parseHash();
+      if (h.tab) setTab(h.tab);
+      if (h.cls) setVisibleClasses(h.cls);
+      if (h.ord) setLayerOrder(h.ord);
+      if (h.dep != null) setMinDep(h.dep);
+      if (h.v) {
+        viewRef.current = h.v;
+        mapRef.current?.flyTo(h.v[0], h.v[1], h.v[2]);
+      }
+      if (!ds) return;
+      const sel = selectionFromHash(ds, h);
+      if (sel) {
+        setDrawer(sel.drawer);
+        setFocus(sel.focus);
+      } else if (h.st || h.tr || h.ln) {
+        setDrawer(null);
+        setFocus(null);
+      }
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [ds]);
+
+  const handlePlayhead = useCallback((pos: { lon: number; lat: number } | null) => {
+    mapRef.current?.setPlayhead(pos ? pos.lon : null, pos?.lat);
   }, []);
 
   // ---------- persistence / theme ----------
@@ -498,6 +629,7 @@ export default function App() {
           tripIdx={drawer.tripIdx}
           onClose={closeDrawer}
           onOpenStation={(id) => openStation(id)}
+          onPlayhead={handlePlayhead}
         />
       );
     }
@@ -513,7 +645,7 @@ export default function App() {
         onOpenLine={openLine}
       />
     );
-  }, [ds, drawer, closeDrawer, openTrain, openLine, openStation, addMarkerAt, setStationAsEndpoint]);
+  }, [ds, drawer, closeDrawer, openTrain, openLine, openStation, addMarkerAt, setStationAsEndpoint, handlePlayhead]);
 
   // ---------- loading screen ----------
   if (!ds) {
@@ -552,6 +684,8 @@ export default function App() {
           markers={markers}
           overlays={overlays}
           addMode={addMode}
+          initialView={initialViewRef.current}
+          onViewChange={handleViewChange}
           onSelectStation={(id) => openStation(id, { fly: false })}
           onSelectTrain={openTrain}
           onAddMarker={handleMapAddMarker}

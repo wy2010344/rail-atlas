@@ -2483,3 +2483,86 @@ select {
   inset: 0;
   background: var(--bg, #0b1220);
 }
+
+/* Journey date picker */
+.date-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color-scheme: dark;
+}
+.theme-light .date-input {
+  color-scheme: light;
+}
+.date-input:focus {
+  outline: none;
+  border-color: var(--border-strong);
+}
+
+.dep-date-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+/* Train playback (simulated run along the shape) */
+.sim-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.sim-play {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 16px;
+}
+.sim-speed {
+  flex: 1;
+  grid-template-columns: repeat(3, 1fr);
+}
+.sim-slider {
+  width: 100%;
+  margin: 2px 0 6px;
+  accent-color: var(--accent, #e2432f);
+}
+.sim-info {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+/* Train playback (simulated run along the shape) */
+.sim-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.sim-play {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 16px;
+}
+.sim-speed {
+  flex: 1;
+  grid-template-columns: repeat(3, 1fr);
+}
+.sim-slider {
+  width: 100%;
+  margin: 2px 0 6px;
+  accent-color: var(--accent, #e2432f);
+}
+.sim-info {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.55;
+}

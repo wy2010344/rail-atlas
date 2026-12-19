@@ -35,6 +35,10 @@ const CELLS = [
   ['east-coast-se', 120, 22, 125, 27],
   ['south', 104, 18, 115, 28],
   ['southwest', 97, 21, 106, 29],
+  // China–Laos railway (Boten–Vientiane) for the cross-border trains
+  ['laos-n', 101.2, 18.8, 102.5, 21.8],
+  ['laos-se', 102.2, 17.8, 103.0, 19.3],
+  ['laos-w', 102.2, 18.3, 102.4, 18.9],
   ['xinjiang-n', 73, 36, 90, 50],
   ['qinghai-tibet', 78, 28, 95, 45],
   ['northwest', 90, 32, 105, 45],

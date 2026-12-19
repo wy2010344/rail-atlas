@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset, Station } from '../types';
-import { CLASS_META, fmtDuration, fmtTime, stationSearch } from '../lib/data';
+import { CLASS_META, dateKeyOf, fmtDuration, fmtTime, stationSearch } from '../lib/data';
 import { planJourney, type JourneyPref, type JourneyResult, type Leg, type TransferPlan } from '../lib/journey';
 import { ArrowRightIcon, CloseIcon, CompassIcon, SearchIcon, SwapIcon } from './Icons';
 
@@ -168,10 +168,14 @@ export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, o
   const [pref, setPref] = useState<JourneyPref>('cheap');
   const [showAll, setShowAll] = useState(false);
   const [err, setErr] = useState('');
+  const todayKey = useMemo(() => dateKeyOf(new Date()), []);
+  const [day, setDay] = useState(todayKey);
+  const dayInput = day ? `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}` : '';
+  const toInput = (k: string) => (k && k.length === 8 ? `${k.slice(0, 4)}-${k.slice(4, 6)}-${k.slice(6, 8)}` : '');
 
   const result: JourneyResult | null = useMemo(
-    () => (pair ? planJourney(ds, pair.a, pair.b, pref) : null),
-    [ds, pair, pref],
+    () => (pair ? planJourney(ds, pair.a, pair.b, pref, day || undefined) : null),
+    [ds, pair, pref, day],
   );
 
   const fromSt = fromIdx != null ? ds.stationByIdx.get(fromIdx) : null;
@@ -219,6 +223,27 @@ export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, o
           <span className="journey-tag tag-to">终</span>
           <StationPicker ds={ds} value={toIdx} onChange={(v) => { onSetTo(v); setPair(null); }} placeholder="到达车站" />
         </div>
+        <div className="pref-row">
+          <span className="pref-label">出发日期</span>
+          <input
+            className="date-input"
+            type="date"
+            value={dayInput}
+            min={toInput(ds.meta.start)}
+            max={toInput(ds.meta.end)}
+            onChange={(e) => setDay(e.target.value.replace(/-/g, ''))}
+            aria-label="出发日期"
+          />
+          <button className="mini-btn" onClick={() => setDay(todayKey)} disabled={day === todayKey}>
+            今天
+          </button>
+          {day && (
+            <button className="mini-btn" onClick={() => setDay('')} title="不限定日期，显示图定全部车次">
+              不限
+            </button>
+          )}
+        </div>
+
         <div className="pref-row">
           <span className="pref-label">排序</span>
           <div className="pref-seg" role="group" aria-label="方案排序偏好">
@@ -272,7 +297,9 @@ export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, o
             <span className="section-sub">{result.direct.length} 班</span>
           </div>
           {result.direct.length === 0 ? (
-            <div className="empty-hint">两站之间没有图定直达列车，看看下方的换乘方案。</div>
+            <div className="empty-hint">
+              {day ? '所选日期两站之间没有开行的直达列车' : '两站之间没有图定直达列车'}，看看下方的换乘方案或换个日期。
+            </div>
           ) : (
             <>
               {pref === 'cheap' && !result.direct.some((l) => l.c === 'P') && (
@@ -310,7 +337,7 @@ export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, o
           <div className="note-card">
             <strong>计算口径</strong>
             <p>
-              按 {ds.meta.feed_version} 图定时刻表从出发时间算到到达时间，不区分各车次开行日期；换乘最短预留 12 分钟、最长等待 6 小时，同站换乘。数据不含票价，「普速优先」用车次等级近似价格（普速 Z/N/V（原 Z/T/K）→ 城际/动车 → 高铁）：直达先列普速再列动车组，换乘优先推荐全程普速的方案。实际开行与票价请以 12306 为准。
+              按 {ds.meta.feed_version} 图定时刻表与开行日历计算：默认只看所选出发日期当天开行的车次（跨零点按次日记，选「不限」则显示图定全部车次）；换乘最短预留 12 分钟、最长等待 6 小时，同站换乘。数据不含票价，「普速优先」用车次等级近似价格（普速 Z/N/V（原 Z/T/K）→ 城际/动车 → 高铁）：直达先列普速再列动车组，换乘优先推荐全程普速的方案。实际开行与票价请以 12306 为准。
             </p>
           </div>
         </>

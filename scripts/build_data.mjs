@@ -1561,15 +1561,97 @@ function main() {
       },
     });
   }
-  const shapesFc = { type: 'FeatureCollection', features: shapeFeats };
-  fs.writeFileSync(path.join(OUT, 'shapes.geojson'), JSON.stringify(shapesFc));
+  // ---------- emit shapes: overview + 2° detail tiles ----------
+  // The overview is a heavily simplified copy of every shape, small enough to
+  // load on first paint. Detail tiles are split along a 2° grid and fetched
+  // only when the viewport zooms in, so the browser never parses the full 24MB.
+  const TILE = 2;
+  const ORIG = [-180, -90];
+  const tileKeyOf = (lon, lat) => `${Math.floor((lon - ORIG[0]) / TILE)}_${Math.floor((lat - ORIG[1]) / TILE)}`;
+
+  const liteFeats = [];
+  for (const f of shapeFeats) {
+    const simp = rdp(f.geometry.coordinates, 0.03).map(([lon, lat]) => [+lon.toFixed(2), +lat.toFixed(2)]);
+    // drop consecutive duplicates introduced by rounding
+    const coords = [];
+    for (const p of simp) {
+      const q = coords[coords.length - 1];
+      if (!q || q[0] !== p[0] || q[1] !== p[1]) coords.push(p);
+    }
+    if (coords.length < 2) continue;
+    liteFeats.push({ ...f, geometry: { type: 'LineString', coordinates: coords } });
+  }
+  fs.writeFileSync(
+    path.join(OUT, 'shapes-lite.geojson'),
+    JSON.stringify({ type: 'FeatureCollection', features: liteFeats }),
+  );
+
+  const detailDir = path.join(OUT, 'shapes');
+  fs.rmSync(detailDir, { recursive: true, force: true });
+  fs.mkdirSync(detailDir, { recursive: true });
+  const cellFeats = new Map();
+  const sidCells = new Map();
+  const pushPiece = (key, feat, coords) => {
+    let arr = cellFeats.get(key);
+    if (!arr) {
+      arr = [];
+      cellFeats.set(key, arr);
+    }
+    arr.push({ ...feat, geometry: { type: 'LineString', coordinates: coords } });
+  };
+  for (const f of shapeFeats) {
+    const coords = f.geometry.coordinates;
+    const sid = f.properties.sid;
+    let runKey = tileKeyOf(coords[0][0], coords[0][1]);
+    let run = [coords[0]];
+    const keys = [];
+    const flush = () => {
+      if (run.length >= 2) {
+        pushPiece(runKey, f, run);
+        if (!keys.includes(runKey)) keys.push(runKey);
+      }
+    };
+    for (let i = 1; i < coords.length; i++) {
+      const p = coords[i];
+      const k = tileKeyOf(p[0], p[1]);
+      if (k === runKey) {
+        run.push(p);
+      } else {
+        run.push(p); // shared boundary point closes the previous piece
+        flush();
+        runKey = k;
+        run = [coords[i - 1], p];
+      }
+    }
+    flush();
+    if (!sidCells.has(sid)) sidCells.set(sid, keys);
+  }
+  let tileBytes = 0;
+  for (const [key, feats] of cellFeats) {
+    const text = JSON.stringify({ type: 'FeatureCollection', features: feats });
+    tileBytes += text.length;
+    fs.writeFileSync(path.join(detailDir, `${key}.json`), text);
+  }
+  const index = {
+    tile: TILE,
+    origin: ORIG,
+    detailZoom: 5.5,
+    cells: [...cellFeats.keys()].sort(),
+    sid: Object.fromEntries(sidCells),
+  };
+  fs.writeFileSync(path.join(OUT, 'shapes-index.json'), JSON.stringify(index));
+  fs.rmSync(path.join(OUT, 'shapes.geojson'), { force: true });
   console.log(
     'shapes out:',
     shapeFeats.length,
     'features,',
     keptPts,
-    'pts, size',
-    (fs.statSync(path.join(OUT, 'shapes.geojson')).size / 1048576).toFixed(2),
+    'pts,',
+    cellFeats.size,
+    'tiles, detail',
+    (tileBytes / 1048576).toFixed(2),
+    'MB, lite',
+    (fs.statSync(path.join(OUT, 'shapes-lite.geojson')).size / 1048576).toFixed(2),
     'MB, t=',
     elapsed(),
     's',
