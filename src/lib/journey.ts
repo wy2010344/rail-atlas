@@ -1,5 +1,6 @@
 import type { Dataset, TrainClass } from '../types';
 import { CLASS_RANK, addDaysKey, tripRunsOnOrigin, tripServesOn } from './data';
+import { changeBetween, cityNeighbors, type StationChange } from './city';
 
 export type JourneyPref = 'cheap' | 'fast';
 
@@ -27,6 +28,8 @@ export interface TransferPlan {
   leg1: Leg;
   leg2: Leg;
   hubIdx: number;
+  /** Set when the second leg leaves from another station in the same city. */
+  change: StationChange | null;
   wait: number;
   total: number;
 }
@@ -96,7 +99,9 @@ export function planJourney(
   }
 
   // ---------- one transfer ----------
-  // Destinations heading to toIdx: for every trip calling at toIdx, record each earlier stop as a hub candidate.
+  // Destinations heading to toIdx: for every trip calling at toIdx, record
+  // each earlier stop as a boarding candidate. The first leg may arrive at a
+  // different station of the same city (北京西 → 北京南, 成都东 → 成都龙泉驿…).
   interface Cand {
     t: number;
     fromPos: number;
@@ -104,30 +109,29 @@ export function planJourney(
     arr: number; // arrival at destination
     toPos: number;
   }
-  const destByHub = new Map<number, Cand[]>();
+  const destByBoard = new Map<number, Cand[]>();
   const toEntries = ds.departuresByStop.get(toIdx) || [];
   for (const eB of toEntries) {
     const trip = ds.trips[eB.t];
     for (let i = 0; i < eB.pos; i++) {
-      const hub = trip.st[i][0];
-      if (hub === fromIdx || hub === toIdx) continue;
-      let arr = destByHub.get(hub);
+      const board = trip.st[i][0];
+      if (board === fromIdx || board === toIdx) continue;
+      let arr = destByBoard.get(board);
       if (!arr) {
         arr = [];
-        destByHub.set(hub, arr);
+        destByBoard.set(board, arr);
       }
       arr.push({ t: eB.t, fromPos: i, dep: trip.st[i][2], arr: eB.arr, toPos: eB.pos });
     }
   }
-  // keep only the earliest few departures per hub to bound the search
-  for (const [hub, arr] of destByHub) {
+  // keep only a spread of departures per boarding station to bound the search
+  for (const [board, arr] of destByBoard) {
     if (arr.length > 14) {
       arr.sort((a, b) => a.dep - b.dep);
-      // keep a spread across the day, not just early morning
       const step = arr.length / 14;
       const thinned: Cand[] = [];
       for (let i = 0; i < 14; i++) thinned.push(arr[Math.floor(i * step)]);
-      destByHub.set(hub, thinned);
+      destByBoard.set(board, thinned);
     }
   }
 
@@ -142,61 +146,67 @@ export function planJourney(
     for (let j = eA.pos + 1; j < tripA.st.length; j++) {
       const hub = tripA.st[j][0];
       if (hub === toIdx) continue;
-      const cands = destByHub.get(hub);
-      if (!cands) continue;
       const arrHub = tripA.st[j][1];
       const depA = eA.dep;
       if (arrHub < depA) continue;
-      for (const c2 of cands) {
-        if (c2.t === eA.t) continue;
-        const tripB = ds.trips[c2.t];
-        if (tripB.no === tripA.no) continue;
-        let shift = 0;
-        if (c2.dep < arrHub) shift = 1440;
-        const wait = c2.dep + shift - arrHub;
-        if (wait < MIN_WAIT || wait > MAX_WAIT) continue;
-        if (dayKey) {
-          // tripB's origin date = query date - day offset of A at fromIdx + day shift
-          const originB = addDaysKey(dayKey, -Math.floor(eA.dep / 1440) + Math.floor(shift / 1440));
-          if (!tripRunsOnOrigin(ds, tripB, originB)) continue;
+      for (const board of cityNeighbors(ds, hub)) {
+        if (board === fromIdx || board === toIdx) continue;
+        const change = changeBetween(ds, hub, board);
+        const ready = arrHub + (change?.minutes ?? 0);
+        const cands = destByBoard.get(board);
+        if (!cands) continue;
+        for (const c2 of cands) {
+          if (c2.t === eA.t) continue;
+          const tripB = ds.trips[c2.t];
+          if (tripB.no === tripA.no) continue;
+          let shift = 0;
+          if (c2.dep < ready) shift = 1440;
+          const wait = c2.dep + shift - ready;
+          if (wait < MIN_WAIT || wait > MAX_WAIT) continue;
+          if (dayKey) {
+            // tripB's origin date = query date - day offset of A at fromIdx + day shift
+            const originB = addDaysKey(dayKey, -Math.floor(eA.dep / 1440) + Math.floor(shift / 1440));
+            if (!tripRunsOnOrigin(ds, tripB, originB)) continue;
+          }
+          const arrB = c2.arr + shift;
+          if (arrB <= ready) continue;
+          const total = arrB - depA;
+          const plan: TransferPlan = {
+            leg1: {
+              tripIdx: eA.t,
+              no: tripA.no,
+              c: tripA.c,
+              fromIdx,
+              toIdx: hub,
+              fromPos: eA.pos,
+              toPos: j,
+              dep: depA,
+              arr: arrHub,
+              dur: arrHub - depA,
+            },
+            leg2: {
+              tripIdx: c2.t,
+              no: tripB.no,
+              c: tripB.c,
+              fromIdx: board,
+              toIdx,
+              fromPos: c2.fromPos,
+              toPos: c2.toPos,
+              dep: c2.dep,
+              arr: c2.arr,
+              dur: c2.arr - c2.dep,
+            },
+            hubIdx: hub,
+            change,
+            wait,
+            total,
+          };
+          const score = scoreOf(plan);
+          const prev = hubScore.get(hub);
+          if (prev != null && prev <= score) continue;
+          hubScore.set(hub, score);
+          bestByHub.set(hub, plan);
         }
-        const arrB = c2.arr + shift;
-        if (arrB <= arrHub) continue;
-        const total = arrB - depA;
-        const plan: TransferPlan = {
-          leg1: {
-            tripIdx: eA.t,
-            no: tripA.no,
-            c: tripA.c,
-            fromIdx,
-            toIdx: hub,
-            fromPos: eA.pos,
-            toPos: j,
-            dep: depA,
-            arr: arrHub,
-            dur: arrHub - depA,
-          },
-          leg2: {
-            tripIdx: c2.t,
-            no: tripB.no,
-            c: tripB.c,
-            fromIdx: hub,
-            toIdx,
-            fromPos: c2.fromPos,
-            toPos: c2.toPos,
-            dep: c2.dep,
-            arr: c2.arr,
-            dur: c2.arr - c2.dep,
-          },
-          hubIdx: hub,
-          wait,
-          total,
-        };
-        const score = scoreOf(plan);
-        const prev = hubScore.get(hub);
-        if (prev != null && prev <= score) continue;
-        hubScore.set(hub, score);
-        bestByHub.set(hub, plan);
       }
     }
   }

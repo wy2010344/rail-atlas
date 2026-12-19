@@ -1093,6 +1093,88 @@ select {
 .note-card p {
   margin: 0;
 }
+.note-card.compact {
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.nearby-list {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  overflow: hidden;
+}
+.nearby-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.12s ease;
+}
+.nearby-row:last-child {
+  border-bottom: none;
+}
+.nearby-row:hover {
+  background: var(--card-hover);
+}
+.nearby-rank {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-variant-numeric: tabular-nums;
+}
+.nearby-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nearby-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.nearby-sub {
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nearby-sub strong {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.nearby-km {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.nearby-km small {
+  font-size: 9.5px;
+  font-weight: 400;
+  color: var(--faint);
+}
+.nearby-arrow {
+  flex-shrink: 0;
+  color: var(--faint);
+}
 
 /* --------------------------------------------------------------------------
    Journey panel
@@ -1325,6 +1407,12 @@ select {
   font-size: 11px;
   color: var(--muted);
 }
+.js-share {
+  align-self: flex-start;
+  margin-top: 3px;
+  padding: 3px 9px;
+  font-size: 10.5px;
+}
 .leg-list,
 .transfer-list {
   display: flex;
@@ -1441,6 +1529,29 @@ select {
   transform: translateY(-50%);
   border-radius: 2px;
   background: var(--border-strong);
+}
+.transfer-change {
+  position: relative;
+  padding: 5px 8px 5px 16px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.transfer-change strong {
+  color: inherit;
+}
+.transfer-change::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.55;
 }
 
 /* --------------------------------------------------------------------------
@@ -1857,6 +1968,117 @@ select {
   color: var(--faint);
 }
 
+/* list / big-screen / profile view switch */
+.view-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  margin: 2px 0 8px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+}
+.view-seg button {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.view-seg button:hover {
+  color: var(--text);
+}
+.view-seg button.is-on {
+  background: var(--panel-solid);
+  border-color: var(--border);
+  color: var(--accent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+/* station big screen */
+.board-screen {
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(4, 12, 9, 0.95), rgba(6, 20, 15, 0.92));
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.board-head,
+.board-row {
+  display: grid;
+  grid-template-columns: 76px 1fr 86px;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+}
+.board-head {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  color: #5d8f74;
+  border-bottom: 1px solid rgba(91, 168, 124, 0.22);
+}
+.board-head span:last-child {
+  text-align: right;
+}
+.board-row {
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid rgba(91, 168, 124, 0.1);
+  transition: background 0.12s ease;
+}
+.board-row:hover {
+  background: rgba(91, 168, 124, 0.12);
+}
+.board-row.is-gone {
+  opacity: 0.48;
+}
+.board-no {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+.board-dest {
+  font-size: 12px;
+  color: #b8e6ca;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.board-time {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.2;
+}
+.board-time strong {
+  font-size: 14px;
+  color: #e8fff1;
+}
+.board-time small {
+  font-size: 9px;
+  color: #69a886;
+}
+.board-row.is-soon .board-time small {
+  color: #ffcc66;
+  font-weight: 700;
+}
+.board-empty {
+  padding: 18px 10px;
+  text-align: center;
+  font-size: 11px;
+  color: #6fa387;
+}
+.board-foot {
+  padding: 6px 10px;
+  font-size: 9px;
+  color: #5d8f74;
+  border-top: 1px solid rgba(91, 168, 124, 0.22);
+}
+
 /* station timetable */
 .dep-list {
   display: flex;
@@ -2072,6 +2294,114 @@ select {
 .st-dep {
   color: var(--text);
   font-weight: 600;
+}
+
+/* train running profile */
+.profile-list {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  padding: 6px 0;
+  overflow: hidden;
+}
+.profile-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-height: 58px;
+  padding: 5px 10px 5px 0;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+.profile-row:hover:not(:disabled) {
+  background: var(--card-hover);
+}
+.profile-rail {
+  position: relative;
+  flex-shrink: 0;
+  width: 24px;
+}
+.profile-rail i {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  z-index: 1;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.profile-rail b {
+  position: absolute;
+  left: 50%;
+  top: 20px;
+  bottom: -12px;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--border-strong);
+}
+.profile-row:last-child .profile-rail b {
+  display: none;
+}
+.profile-seq {
+  flex-shrink: 0;
+  width: 18px;
+  padding-top: 8px;
+  text-align: right;
+  font-size: 10px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.profile-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+}
+.profile-line1 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.profile-line1 strong {
+  font-size: 12.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.profile-km {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.profile-line2 {
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.profile-bar {
+  display: block;
+  height: 2px;
+  margin-top: 3px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+.profile-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent-soft), var(--accent));
 }
 
 /* line drawer */

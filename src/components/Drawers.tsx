@@ -13,7 +13,7 @@ import {
   tripRunsOnOrigin,
   tripServesOn,
 } from '../lib/data';
-import { buildProfile, positionAt } from '../lib/playback';
+import { buildProfile, haversine, positionAt } from '../lib/playback';
 import { ArrowRightIcon, CloseIcon, CompassIcon, PinIcon, TrainIcon } from './Icons';
 
 /* ------------------------------------------------------------------ */
@@ -40,6 +40,8 @@ export function StationDrawer({
   onAddPin: (st: Station) => void;
 }) {
   const [limit, setLimit] = useState(40);
+  const [view, setView] = useState<'list' | 'board'>('list');
+  const [nowMin, setNowMin] = useState(() => new Date().getHours() * 60 + new Date().getMinutes());
   const todayKey = useMemo(() => dateKeyOf(new Date()), []);
   const [day, setDay] = useState(todayKey);
   const dayInput = day ? `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}` : '';
@@ -53,6 +55,26 @@ export function StationDrawer({
     () => (day ? allEntries.filter((e) => tripServesOn(ds, ds.trips[e.t], day, e.dep)) : allEntries),
     [allEntries, ds, day],
   );
+
+  useEffect(() => {
+    if (view !== 'board') return;
+    const tick = () => setNowMin(new Date().getHours() * 60 + new Date().getMinutes());
+    tick();
+    const id = window.setInterval(tick, 20000);
+    return () => window.clearInterval(id);
+  }, [view]);
+
+  const boardRows = useMemo(() => {
+    const now = ((nowMin % 1440) + 1440) % 1440;
+    return entries
+      .map((e) => {
+        const depMin = ((e.dep % 1440) + 1440) % 1440;
+        return { e, depMin, delta: (depMin - now + 1440) % 1440 };
+      })
+      .filter((x) => x.delta <= 180 || x.delta >= 1430)
+      .sort((a, b) => a.delta - b.delta)
+      .slice(0, 14);
+  }, [entries, nowMin]);
 
   const clsCounts = stationClasses(station);
 
@@ -117,6 +139,14 @@ export function StationDrawer({
             {day ? `${entries.length} 班开行 · 图定 ${allEntries.length}` : `${entries.length} 班图定列车`}
           </span>
         </div>
+        <div className="view-seg" role="group" aria-label="时刻表视图">
+          <button className={view === 'list' ? 'is-on' : ''} onClick={() => setView('list')} aria-pressed={view === 'list'}>
+            列表
+          </button>
+          <button className={view === 'board' ? 'is-on' : ''} onClick={() => setView('board')} aria-pressed={view === 'board'}>
+            车站大屏
+          </button>
+        </div>
         <div className="dep-date-row">
           <input
             className="date-input"
@@ -140,6 +170,35 @@ export function StationDrawer({
           )}
         </div>
         {entries.length === 0 && <div className="empty-hint">所选日期该站没有图定列车开行。</div>}
+        {view === 'board' ? (
+          <div className="board-screen">
+            <div className="board-head">
+              <span>车次</span>
+              <span>开往</span>
+              <span>发车 / 状态</span>
+            </div>
+            {boardRows.length === 0 && <div className="board-empty">当前时段无发车信息</div>}
+            {boardRows.map(({ e, depMin, delta }) => {
+              const trip = ds.trips[e.t];
+              const lastStop = trip.st[trip.st.length - 1];
+              const dest = ds.stationByIdx.get(lastStop[0])?.name || trip.h;
+              const status = delta >= 1430 ? '已发车' : delta <= 10 ? '即将发车' : delta <= 30 ? '候车中' : '预告';
+              return (
+                <button className={`board-row is-${status === '已发车' ? 'gone' : status === '即将发车' ? 'soon' : 'normal'}`} key={`${e.t}-${e.pos}`} onClick={() => onOpenTrain(e.t)}>
+                  <span className="board-no" style={{ color: CLASS_META[trip.c].color }}>
+                    {trip.no}
+                  </span>
+                  <span className="board-dest">{dest}</span>
+                  <span className="board-time">
+                    <strong>{fmtTime(depMin)}</strong>
+                    <small>{status === '已发车' ? '已发车' : delta === 0 ? '此刻' : `${delta} 分`}</small>
+                  </span>
+                </button>
+              );
+            })}
+            <div className="board-foot">按当前时刻滚动 · {fmtTime(nowMin)} 更新</div>
+          </div>
+        ) : (
         <div className="dep-list">
           {entries.slice(0, limit).map((e) => {
             const trip = ds.trips[e.t];
@@ -163,6 +222,7 @@ export function StationDrawer({
             </button>
           )}
         </div>
+        )}
       </div>
       <div className="drawer-foot">时刻表为 {ds.meta.feed_version} 快照的图定计划，不区分开行日期。</div>
     </aside>
@@ -191,6 +251,7 @@ export function TrainDrawer({
   const [minute, setMinute] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [speedIdx, setSpeedIdx] = useState(0);
+  const [stopView, setStopView] = useState<'list' | 'profile'>('list');
 
   // geometry may arrive from a detail tile after the drawer opens
   useEffect(() => {
@@ -205,6 +266,22 @@ export function TrainDrawer({
     return g ? buildProfile(ds, trip, g) : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ds, trip, simTick]);
+
+  // Cumulative km per stop: use the mapped shape when available, otherwise
+  // accumulate great-circle distances between consecutive stations.
+  const stopKm = useMemo(() => {
+    if (!trip) return [] as number[];
+    let acc = 0;
+    return trip.st.map((s, i) => {
+      if (i > 0) {
+        const a = ds.stationByIdx.get(trip.st[i - 1][0]);
+        const b = ds.stationByIdx.get(s[0]);
+        if (a && b) acc += haversine([a.lon, a.lat], [b.lon, b.lat]);
+      }
+      return profile?.stopPos?.[i] ?? acc;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ds, trip, profile]);
 
   const firstDep = trip?.st[0]?.[2] ?? 0;
   const lastArr = trip?.st.length ? trip.st[trip.st.length - 1][1] : 0;
@@ -374,6 +451,44 @@ export function TrainDrawer({
             <span>出发</span>
           </span>
         </div>
+        <div className="view-seg" role="group" aria-label="停站视图">
+          <button className={stopView === 'list' ? 'is-on' : ''} onClick={() => setStopView('list')} aria-pressed={stopView === 'list'}>
+            时刻表
+          </button>
+          <button className={stopView === 'profile' ? 'is-on' : ''} onClick={() => setStopView('profile')} aria-pressed={stopView === 'profile'}>
+            运行剖面
+          </button>
+        </div>
+        {stopView === 'profile' ? (
+          <div className="profile-list">
+            {trip.st.map((s, i) => {
+              const st = ds.stationByIdx.get(s[0]);
+              const isFirst = i === 0;
+              const isLast = i === trip.st.length - 1;
+              const dwell = isFirst || isLast ? 0 : Math.max(0, s[2] - s[1]);
+              const pct = duration > 0 ? Math.max(0, Math.min(100, ((s[1] - firstDep) / duration) * 100)) : 0;
+              return (
+                <button className="profile-row" key={`${s[0]}-${i}`} onClick={() => st && onOpenStation(st.id)} disabled={!st}>
+                  <span className="profile-rail">
+                    <i />
+                    {!isLast && <b />}
+                  </span>
+                  <span className="profile-seq">{i + 1}</span>
+                  <span className="profile-body">
+                    <span className="profile-line1">
+                      <strong>{st?.name || s[0]}</strong>
+                      <span className="profile-km">{stopKm[i] != null ? `${Math.round(stopKm[i])} km` : '—'}</span>
+                    </span>
+                    <span className="profile-line2">
+                      {isFirst ? '始发' : `${fmtTime(s[1])} 到`} · {isLast ? '终到' : `${fmtTime(s[2])} 发`} · 停 {dwell} 分
+                    </span>
+                    <span className="profile-bar"><i style={{ width: `${pct}%` }} /></span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
         <div className="stop-list">
           {trip.st.map((s, i) => {
             const st = ds.stationByIdx.get(s[0]);
@@ -401,6 +516,7 @@ export function TrainDrawer({
             );
           })}
         </div>
+        )}
       </div>
       <div className="drawer-foot">
         点击任意停站可查看该站详情与发车时刻。本车次图定时刻仅供参考，请以 12306 实际开行为准。

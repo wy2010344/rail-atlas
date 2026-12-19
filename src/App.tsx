@@ -111,6 +111,10 @@ interface HashState {
   st?: string;
   tr?: string; // "<train no>,<origin departure minute>"
   ln?: string;
+  f?: string; // journey origin station id
+  t?: string; // journey destination station id
+  d?: string; // journey date YYYYMMDD ('' = no date filter)
+  jp?: 'cheap' | 'fast';
 }
 
 function parseHash(): HashState {
@@ -132,6 +136,13 @@ function parseHash(): HashState {
   out.st = p.get('st') || undefined;
   out.tr = p.get('tr') || undefined;
   out.ln = p.get('ln') || undefined;
+  const f = p.get('f');
+  if (f) out.f = f;
+  const tId = p.get('t');
+  if (tId) out.t = tId;
+  const d = p.get('d');
+  if (d != null && (d === '' || /^\d{8}$/.test(d))) out.d = d;
+  if (p.get('jp') === 'fast') out.jp = 'fast';
   return out;
 }
 
@@ -197,11 +208,14 @@ export default function App() {
 
   const [fromIdx, setFromIdx] = useState<number | null>(null);
   const [toIdx, setToIdx] = useState<number | null>(null);
+  const [journeyDay, setJourneyDay] = useState<string>(() => HASH.d ?? dateKeyOf(new Date()));
+  const [journeyPref, setJourneyPref] = useState<'cheap' | 'fast'>(() => HASH.jp ?? 'cheap');
 
   const [markers, setMarkers] = useState<CustomMarker[]>(() => lsRead<CustomMarker[]>('railmap.markers', []));
   const [overlays, setOverlays] = useState<CustomOverlay[]>(() => lsRead<CustomOverlay[]>('railmap.overlays', []));
   const [addMode, setAddMode] = useState(false);
   const [toast, setToast] = useState('');
+  const [searchFocusKey, setSearchFocusKey] = useState(0);
 
   // "running now" mode: dots of trains in motion at the chosen minute of today
   const [liveOn, setLiveOn] = useState(false);
@@ -243,12 +257,22 @@ export default function App() {
   }, []);
 
   // Apply the selection encoded in a shared link once data is ready.
-  const pendingSelRef = useRef<{ st?: string; tr?: string; ln?: string } | null>(
-    HASH.st || HASH.tr || HASH.ln ? { st: HASH.st, tr: HASH.tr, ln: HASH.ln } : null,
+  const pendingSelRef = useRef<{ st?: string; tr?: string; ln?: string; f?: string; t?: string } | null>(
+    HASH.st || HASH.tr || HASH.ln || HASH.f || HASH.t
+      ? { st: HASH.st, tr: HASH.tr, ln: HASH.ln, f: HASH.f, t: HASH.t }
+      : null,
   );
   useEffect(() => {
     if (!ds || !pendingSelRef.current) return;
     const sel = selectionFromHash(ds, pendingSelRef.current);
+    if (pendingSelRef.current.f) {
+      const st = ds.stationById.get(pendingSelRef.current.f);
+      if (st && st.idx >= 0) setFromIdx(st.idx);
+    }
+    if (pendingSelRef.current.t) {
+      const st = ds.stationById.get(pendingSelRef.current.t);
+      if (st && st.idx >= 0) setToIdx(st.idx);
+    }
     pendingSelRef.current = null;
     if (sel) {
       setDrawer(sel.drawer);
@@ -270,9 +294,19 @@ export default function App() {
       const tr = ds?.trips[drawer.tripIdx];
       if (tr) p.set('tr', `${tr.no},${tr.st[0][2]}`);
     } else if (drawer?.kind === 'line') p.set('ln', drawer.name);
+    if (fromIdx != null) {
+      const st = ds?.stationByIdx.get(fromIdx);
+      if (st) p.set('f', st.id);
+    }
+    if (toIdx != null) {
+      const st = ds?.stationByIdx.get(toIdx);
+      if (st) p.set('t', st.id);
+    }
+    if (journeyDay !== dateKeyOf(new Date())) p.set('d', journeyDay);
+    if (journeyPref === 'fast') p.set('jp', 'fast');
     const next = '#' + p.toString();
     if (window.location.hash !== next) window.history.replaceState(null, '', next);
-  }, [tab, visibleClasses, layerOrder, minDep, drawer, ds]);
+  }, [tab, visibleClasses, layerOrder, minDep, drawer, ds, fromIdx, toIdx, journeyDay, journeyPref]);
 
   useEffect(() => {
     window.clearTimeout(hashTimer.current);
@@ -296,11 +330,21 @@ export default function App() {
       if (h.cls) setVisibleClasses(h.cls);
       if (h.ord) setLayerOrder(h.ord);
       if (h.dep != null) setMinDep(h.dep);
+      if (h.d != null) setJourneyDay(h.d);
+      if (h.jp) setJourneyPref(h.jp);
       if (h.v) {
         viewRef.current = h.v;
         mapRef.current?.flyTo(h.v[0], h.v[1], h.v[2]);
       }
       if (!ds) return;
+      if (h.f) {
+        const st = ds.stationById.get(h.f);
+        setFromIdx(st && st.idx >= 0 ? st.idx : null);
+      }
+      if (h.t) {
+        const st = ds.stationById.get(h.t);
+        setToIdx(st && st.idx >= 0 ? st.idx : null);
+      }
       const sel = selectionFromHash(ds, h);
       if (sel) {
         setDrawer(sel.drawer);
@@ -456,9 +500,17 @@ export default function App() {
   // ---------- keyboard ----------
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+      const typing =
+        Boolean(target) &&
+        (target!.tagName === 'INPUT' || target!.tagName === 'TEXTAREA' || target!.tagName === 'SELECT' || target!.isContentEditable);
+      if ((e.key === '/' && !typing) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
+        e.preventDefault();
+        setSearchFocusKey((n) => n + 1);
+        return;
+      }
+      if (e.key !== 'Escape') return;
+      if (typing) return;
       if (drawer) {
         setDrawer(null);
         setFocus(null);
@@ -627,6 +679,17 @@ export default function App() {
   }, [showToast]);
 
   // ---------- journey shortcuts ----------
+  const shareJourney = useCallback(async () => {
+    writeHash();
+    const url = window.location.href;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('行程链接已复制，可直接分享');
+    } catch {
+      showToast('复制失败，请手动复制地址栏链接');
+    }
+  }, [writeHash, showToast]);
+
   const setStationAsEndpoint = useCallback(
     (st: Station, which: 'from' | 'to') => {
       if (st.idx < 0) {
@@ -827,6 +890,7 @@ export default function App() {
           onPickStation={(st) => openStation(st)}
           onPickTrain={openTrain}
           onPickLine={(line) => openLine(line.name)}
+          focusKey={searchFocusKey}
         />
 
         <div className="topbar-actions">
@@ -908,9 +972,14 @@ export default function App() {
                 ds={ds}
                 fromIdx={fromIdx}
                 toIdx={toIdx}
+                day={journeyDay}
+                pref={journeyPref}
                 onSetFrom={setFromIdx}
                 onSetTo={setToIdx}
+                onSetDay={setJourneyDay}
+                onSetPref={setJourneyPref}
                 onOpenTrain={openTrain}
+                onShare={shareJourney}
               />
             )}
             {tab === 'custom' && (

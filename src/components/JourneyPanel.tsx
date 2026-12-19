@@ -8,9 +8,14 @@ interface Props {
   ds: Dataset;
   fromIdx: number | null;
   toIdx: number | null;
+  day: string;
+  pref: JourneyPref;
   onSetFrom: (idx: number | null) => void;
   onSetTo: (idx: number | null) => void;
+  onSetDay: (day: string) => void;
+  onSetPref: (pref: JourneyPref) => void;
   onOpenTrain: (tripIdx: number) => void;
+  onShare: () => void;
 }
 
 function StationPicker({
@@ -148,6 +153,7 @@ function LegRow({ ds, leg, onClick }: { ds: Dataset; leg: Leg; onClick: () => vo
 
 function TransferCard({ ds, plan, onOpenTrain }: { ds: Dataset; plan: TransferPlan; onOpenTrain: (i: number) => void }) {
   const hub = ds.stationByIdx.get(plan.hubIdx)?.name || '';
+  const board = ds.stationByIdx.get(plan.leg2.fromIdx)?.name || '';
   return (
     <div className="transfer-card">
       <div className="transfer-head">
@@ -157,19 +163,44 @@ function TransferCard({ ds, plan, onOpenTrain }: { ds: Dataset; plan: TransferPl
         <span className="transfer-total">全程 {fmtDuration(plan.total)}</span>
       </div>
       <LegRow ds={ds} leg={plan.leg1} onClick={() => onOpenTrain(plan.leg1.tripIdx)} />
-      <div className="transfer-wait">停留 {fmtDuration(plan.wait)}</div>
+      {plan.change ? (
+        <div className="transfer-change">
+          同城换站：{hub} → <strong>{board}</strong> · 约 {plan.change.km.toFixed(0)} km，预留 {plan.change.minutes} 分钟
+        </div>
+      ) : (
+        <div className="transfer-wait">停留 {fmtDuration(plan.wait)}</div>
+      )}
       <LegRow ds={ds} leg={plan.leg2} onClick={() => onOpenTrain(plan.leg2.tripIdx)} />
     </div>
   );
 }
 
-export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, onOpenTrain }: Props) {
+export default function JourneyPanel({
+  ds,
+  fromIdx,
+  toIdx,
+  day,
+  pref,
+  onSetFrom,
+  onSetTo,
+  onSetDay,
+  onSetPref,
+  onOpenTrain,
+  onShare,
+}: Props) {
   const [pair, setPair] = useState<{ a: number; b: number } | null>(null);
-  const [pref, setPref] = useState<JourneyPref>('cheap');
   const [showAll, setShowAll] = useState(false);
   const [err, setErr] = useState('');
   const todayKey = useMemo(() => dateKeyOf(new Date()), []);
-  const [day, setDay] = useState(todayKey);
+  const autoRef = useRef(false);
+
+  // A shared link (or two endpoints set from the map) runs the query straight away.
+  useEffect(() => {
+    if (autoRef.current || fromIdx == null || toIdx == null || fromIdx === toIdx) return;
+    autoRef.current = true;
+    setPair({ a: fromIdx, b: toIdx });
+  }, [fromIdx, toIdx]);
+
   const dayInput = day ? `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}` : '';
   const toInput = (k: string) => (k && k.length === 8 ? `${k.slice(0, 4)}-${k.slice(4, 6)}-${k.slice(6, 8)}` : '');
 
@@ -231,14 +262,14 @@ export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, o
             value={dayInput}
             min={toInput(ds.meta.start)}
             max={toInput(ds.meta.end)}
-            onChange={(e) => setDay(e.target.value.replace(/-/g, ''))}
+            onChange={(e) => onSetDay(e.target.value.replace(/-/g, ''))}
             aria-label="出发日期"
           />
-          <button className="mini-btn" onClick={() => setDay(todayKey)} disabled={day === todayKey}>
+          <button className="mini-btn" onClick={() => onSetDay(todayKey)} disabled={day === todayKey}>
             今天
           </button>
           {day && (
-            <button className="mini-btn" onClick={() => setDay('')} title="不限定日期，显示图定全部车次">
+            <button className="mini-btn" onClick={() => onSetDay('')} title="不限定日期，显示图定全部车次">
               不限
             </button>
           )}
@@ -249,14 +280,14 @@ export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, o
           <div className="pref-seg" role="group" aria-label="方案排序偏好">
             <button
               className={`pref-btn ${pref === 'cheap' ? 'is-on' : ''}`}
-              onClick={() => setPref('cheap')}
+              onClick={() => onSetPref('cheap')}
               aria-pressed={pref === 'cheap'}
             >
               普速优先 · 省钱
             </button>
             <button
               className={`pref-btn ${pref === 'fast' ? 'is-on' : ''}`}
-              onClick={() => setPref('fast')}
+              onClick={() => onSetPref('fast')}
               aria-pressed={pref === 'fast'}
             >
               最快优先
@@ -290,6 +321,9 @@ export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, o
             <div className="js-count">
               直达 {result.direct.length} 班 · 换乘 {result.transfers.length} 组
             </div>
+            <button className="ghost-btn js-share" onClick={onShare} title="复制含起终点、日期和排序偏好的链接">
+              复制行程链接
+            </button>
           </div>
 
           <div className="section-head">
@@ -337,7 +371,7 @@ export default function JourneyPanel({ ds, fromIdx, toIdx, onSetFrom, onSetTo, o
           <div className="note-card">
             <strong>计算口径</strong>
             <p>
-              按 {ds.meta.feed_version} 图定时刻表与开行日历计算：默认只看所选出发日期当天开行的车次（跨零点按次日记，选「不限」则显示图定全部车次）；换乘最短预留 12 分钟、最长等待 6 小时，同站换乘。数据不含票价，「普速优先」用车次等级近似价格（普速 Z/N/V（原 Z/T/K）→ 城际/动车 → 高铁）：直达先列普速再列动车组，换乘优先推荐全程普速的方案。实际开行与票价请以 12306 为准。
+              按 {ds.meta.feed_version} 图定时刻表与开行日历计算：默认只看所选出发日期当天开行的车次（跨零点按次日记，选「不限」则显示图定全部车次）；换乘最短预留 12 分钟、最长等待 6 小时，支持同站换乘与同城异站换乘（站名同城且相距 50 km 内，按距离预留 12–90 分钟换站，换乘卡片上会标注）。数据不含票价，「普速优先」用车次等级近似价格（普速 Z/N/V（原 Z/T/K）→ 城际/动车 → 高铁）：直达先列普速再列动车组，换乘优先推荐全程普速的方案。实际开行与票价请以 12306 为准。
             </p>
           </div>
         </>

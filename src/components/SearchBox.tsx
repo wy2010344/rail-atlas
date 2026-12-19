@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset, RailLine, Station } from '../types';
 import { CLASS_META, lineSummary, searchLines, searchTrains, stationSearch } from '../lib/data';
 import { SearchIcon, CloseIcon } from './Icons';
@@ -8,6 +8,8 @@ interface Props {
   onPickStation: (st: Station) => void;
   onPickTrain: (tripIdx: number) => void;
   onPickLine: (line: RailLine) => void;
+  /** Incremented by the global / or Ctrl+K shortcut to focus the input. */
+  focusKey?: number;
 }
 
 type Item =
@@ -15,11 +17,18 @@ type Item =
   | { kind: 'train'; no: string; tripIdx: number }
   | { kind: 'line'; line: RailLine };
 
-export default function SearchBox({ ds, onPickStation, onPickTrain, onPickLine }: Props) {
-  const [q, setQ] = useState('');
-  const [open, setOpen] = useState(false);
+export default function SearchBox({ ds, onPickStation, onPickTrain, onPickLine, focusKey = 0 }: Props) {
+  const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get('q') || '');
+  const [open, setOpen] = useState(() => Boolean(new URLSearchParams(window.location.search).get('q')));
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!focusKey) return;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+    setOpen(true);
+  }, [focusKey]);
 
   const results = useMemo(() => {
     const query = q.trim();
@@ -71,7 +80,7 @@ export default function SearchBox({ ds, onPickStation, onPickTrain, onPickLine }
         onFocus={() => setOpen(true)}
         onBlur={() => window.setTimeout(() => setOpen(false), 140)}
         onKeyDown={onKeyDown}
-        placeholder="搜索车站、车次或线路，如 北京 / G1 / 沪昆线"
+        placeholder="搜索车站、车次或线路（/ 或 Ctrl+K）"
         spellCheck={false}
         aria-label="搜索车站、车次或线路"
       />

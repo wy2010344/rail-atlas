@@ -1,6 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Dataset, Station } from '../types';
-import { CLASS_KEYS, CLASS_META, CLASS_UI_ORDER, fmtDate, lineSummary } from '../lib/data';
+import {
+  CLASS_KEYS,
+  CLASS_META,
+  CLASS_UI_ORDER,
+  dateKeyOf,
+  fmtDate,
+  fmtTime,
+  lineSummary,
+  tripServesOn,
+} from '../lib/data';
+import { haversine } from '../lib/playback';
 import { ArrowRightIcon, SearchIcon, TargetIcon } from './Icons';
 
 interface Props {
@@ -15,6 +25,63 @@ export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetVie
   const [prov, setProv] = useState('');
 
   const hubs = useMemo(() => [...ds.stations].sort((a, b) => b.dep - a.dep).slice(0, 12), [ds]);
+
+  // ---------- nearby stations (geolocation stays on the device) ----------
+  const [loc, setLoc] = useState<{ lon: number; lat: number } | null>(null);
+  const [locStatus, setLocStatus] = useState<'idle' | 'loading' | 'denied' | 'error'>('idle');
+  const [nowMinute, setNowMinute] = useState(() => new Date().getHours() * 60 + new Date().getMinutes());
+  const day = useMemo(() => dateKeyOf(new Date()), []);
+
+  useEffect(() => {
+    if (!loc) return;
+    setNowMinute(new Date().getHours() * 60 + new Date().getMinutes());
+    const id = window.setInterval(() => {
+      setNowMinute(new Date().getHours() * 60 + new Date().getMinutes());
+    }, 60000);
+    return () => window.clearInterval(id);
+  }, [loc]);
+
+  const nearby = useMemo(() => {
+    if (!loc) return [] as { st: Station; km: number; next: { no: string; dep: number; wait: number } | null }[];
+    const nextOf = (st: Station) => {
+      const entries = ds.departuresByStop.get(st.idx) || [];
+      let best: { no: string; dep: number; wait: number } | null = null;
+      let tomorrow: { no: string; dep: number; wait: number } | null = null;
+      for (const e of entries) {
+        const trip = ds.trips[e.t];
+        if (!tripServesOn(ds, trip, day, e.dep)) continue;
+        const dep = ((e.dep % 1440) + 1440) % 1440;
+        const wait = (dep - nowMinute + 1440) % 1440;
+        const cand = { no: trip.no, dep, wait };
+        if (dep >= nowMinute) {
+          if (!best || cand.wait < best.wait) best = cand;
+        } else if (!tomorrow || cand.wait < tomorrow.wait) tomorrow = cand;
+      }
+      return best ?? tomorrow;
+    };
+    return ds.stations
+      .filter((st) => st.idx >= 0)
+      .map((st) => ({ st, km: haversine([loc.lon, loc.lat], [st.lon, st.lat]) }))
+      .sort((a, b) => a.km - b.km)
+      .slice(0, 8)
+      .map(({ st, km }) => ({ st, km, next: nextOf(st) }));
+  }, [ds, loc, day, nowMinute]);
+
+  const locate = () => {
+    if (!navigator.geolocation) {
+      setLocStatus('error');
+      return;
+    }
+    setLocStatus('loading');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLoc({ lon: pos.coords.longitude, lat: pos.coords.latitude });
+        setLocStatus('idle');
+      },
+      (err) => setLocStatus(err.code === 1 ? 'denied' : 'error'),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 },
+    );
+  };
 
   const filteredLines = useMemo(() => {
     const q = lineQ.trim().toLowerCase();
@@ -62,6 +129,45 @@ export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetVie
           <div className="stat-lbl">运行径路</div>
         </div>
       </div>
+
+      <div className="section-head">
+        <span>附近车站</span>
+        <button className="mini-btn" onClick={locate} disabled={locStatus === 'loading'} title="用浏览器定位查找最近车站">
+          <TargetIcon size={13} /> {loc ? '重新定位' : locStatus === 'loading' ? '定位中…' : '定位'}
+        </button>
+      </div>
+      {locStatus === 'denied' && (
+        <div className="empty-hint">定位权限被拒绝。可在浏览器地址栏的站点设置中允许位置访问后重试。</div>
+      )}
+      {locStatus === 'error' && <div className="empty-hint">定位失败或浏览器不支持定位，请稍后重试。</div>}
+      {!loc && locStatus === 'idle' && (
+        <div className="note-card compact">
+          <p>开启定位后，按直线距离列出最近的 8 座车站及下一班车。位置只在你的设备上计算，不会上传。</p>
+        </div>
+      )}
+      {loc && (
+        <div className="nearby-list">
+          {nearby.map(({ st, km, next }, i) => (
+            <button className="nearby-row" key={st.id} onClick={() => onOpenStation(st)}>
+              <span className="nearby-rank">{i + 1}</span>
+              <span className="nearby-main">
+                <span className="nearby-name">{st.name}</span>
+                <span className="nearby-sub">
+                  {next ? (
+                    <>
+                      下一班 <strong>{next.no}</strong> {fmtTime(next.dep)} · {next.wait < 60 ? `${next.wait} 分钟后` : `${Math.floor(next.wait / 60)} 小时后`}
+                    </>
+                  ) : (
+                    '今日无图定车次'
+                  )}
+                </span>
+              </span>
+              <span className="nearby-km">{km < 10 ? km.toFixed(1) : Math.round(km)}<small> km</small></span>
+              <ArrowRightIcon size={12} className="nearby-arrow" />
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="section-head">
         <span>图例与车次类型</span>
