@@ -2,12 +2,12 @@
  "feed_version": "20261215",
  "start": "20261130",
  "end": "20270306",
- "built_at": "2026-12-18",
+ "built_at": "2026-12-19",
  "stations": 3267,
  "shapes": 9920,
  "shapes_est": 1426,
  "shapes_est_trips": 1821,
- "shapes_pts": 1198081,
+ "shapes_pts": 1198498,
  "trips": 12101,
  "classes": {
   "G": 4526,
@@ -21,7 +21,8 @@
   "upstream_trips": 5,
   "midnight_arrivals": 81,
   "terminus_departures": 95,
-  "shapes_rejected": 377
+  "shapes_rejected": 377,
+  "borrowed_legs": 18
  },
  "attribution": [
   "时刻与车站数据：wensimehrp/chinese-railway-gtfs（CC BY 4.0）",

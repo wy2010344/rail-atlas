@@ -802,6 +802,64 @@ function main() {
     if (coords.length >= 2) shapeSimp.set(sid, coords);
   }
   shapesPts.clear();
+
+  // Reuse geometry from validated shapes when the OSM graph has a gap.
+  // Upstream shape_ids are sometimes assigned to the wrong train (the wrong
+  // pairing is rejected above), but another train on the same corridor often
+  // carries a perfectly good shape. Index those shapes by coarse grid so a
+  // failed leg can borrow the real track instead of drawing a straight line.
+  const BORROW_CELL = 0.5;
+  const borrowIndex = new Map(); // "cellx,celly" -> Set<sid>
+  const cellOf = (lon, lat) => `${Math.floor(lon / BORROW_CELL)},${Math.floor(lat / BORROW_CELL)}`;
+  for (const [sid, coords] of shapeSimp) {
+    for (const [lon, lat] of coords) {
+      const k = cellOf(lon, lat);
+      let set = borrowIndex.get(k);
+      if (!set) borrowIndex.set(k, (set = new Set()));
+      set.add(sid);
+    }
+  }
+  const borrowCache = new Map();
+  let nBorrowed = 0;
+  const borrowLegGeometry = (a, b, lim) => {
+    const key = `${a}-${b}`;
+    if (borrowCache.has(key)) return borrowCache.get(key);
+    const pa = sc[a], pb = sc[b];
+    const straight = distKm(pa, pb);
+    const gx = Math.floor(pa[0] / BORROW_CELL), gy = Math.floor(pa[1] / BORROW_CELL);
+    const cands = new Set();
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const set = borrowIndex.get(`${gx + dx},${gy + dy}`);
+        if (set) for (const sid of set) cands.add(sid);
+      }
+    }
+    let best = null;
+    for (const sid of cands) {
+      const coords = shapeSimp.get(sid);
+      if (!coords || coords.length < 3) continue;
+      let ia = -1, da = 1e9;
+      for (let i = 0; i < coords.length; i++) {
+        const d = distKm(coords[i], pa);
+        if (d < da) { da = d; ia = i; }
+      }
+      if (da > 8) continue;
+      let ib = -1, db = 1e9;
+      for (let i = ia + 1; i < coords.length; i++) {
+        const d = distKm(coords[i], pb);
+        if (d < db) { db = d; ib = i; }
+      }
+      if (ib < 0 || db > 8 || ib - ia < 2) continue;
+      let len = 0;
+      for (let i = ia + 1; i <= ib; i++) len += distKm(coords[i - 1], coords[i]);
+      if (len < straight * 0.8 || len > lim) continue;
+      if (!best || len < best.len) best = { seg: coords.slice(ia, ib + 1), len, sid };
+    }
+    const seg = best ? best.seg : null;
+    borrowCache.set(key, seg);
+    return seg;
+  };
+
   console.log(
     `shape validation: ${nShapeRejected} trips rejected (wrong upstream shape_id)` +
       (rejectedShapes.length ? `, e.g. ${rejectedShapes.slice(0, 6).join(' ')}` : ''),
@@ -1381,11 +1439,17 @@ function main() {
         seg = r[0];
         nNet++;
       } else {
-        // no usable track geometry for this leg: fall back to a straight
-        // segment between the two stations (drawn under the train's class)
-        seg = [[ca[0], ca[1]], [cb[0], cb[1]]];
-        nStraight++;
-        if (DIAG) {
+        // OSM has no usable track for this leg. Borrow the geometry from a
+        // validated shape on the same corridor before giving up to a straight line.
+        const borrowed = borrowLegGeometry(a, b, lim);
+        if (borrowed) {
+          seg = borrowed;
+          nBorrowed++;
+        } else {
+          seg = [[ca[0], ca[1]], [cb[0], cb[1]]];
+          nStraight++;
+        }
+        if (DIAG && !borrowed) {
           const na = stops.get(used[a]).name;
           const nb = stops.get(used[b]).name;
           const k = na + '→' + nb;
@@ -1438,7 +1502,7 @@ function main() {
   }
 
   console.log(
-    `estimated shapes: ${estShapes.size} for ${nEstTrips} trips (network ${nNet} legs, straight ${nStraight} legs)`,
+    `estimated shapes: ${estShapes.size} for ${nEstTrips} trips (network ${nNet} legs, borrowed ${nBorrowed} legs, straight ${nStraight} legs)`,
   );
   if (DIAG) {
     const arr = [...straightLegs.values()].sort((x, y) => y.trips - x.trips || y.straight - x.straight);
@@ -1577,6 +1641,7 @@ function main() {
       midnight_arrivals: repair.arrDayOffset,
       terminus_departures: repair.terminusDep,
       shapes_rejected: nShapeRejected,
+      borrowed_legs: nBorrowed,
     },
     attribution: [
       '时刻与车站数据：wensimehrp/chinese-railway-gtfs（CC BY 4.0）',

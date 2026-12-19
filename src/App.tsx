@@ -11,7 +11,7 @@ import {
   SunIcon,
   TrainIcon,
 } from './components/Icons';
-import { CLASS_META, CLASS_UI_ORDER, loadDataset, lineStationIds } from './lib/data';
+import { CLASS_KEYS, CLASS_META, loadDataset, lineStationIds } from './lib/data';
 import type {
   CustomMarker,
   CustomOverlay,
@@ -34,6 +34,13 @@ const CustomPanel = lazy(() => import('./components/CustomPanel'));
 const StationDrawer = lazy(() => import('./components/Drawers').then((m) => ({ default: m.StationDrawer })));
 const TrainDrawer = lazy(() => import('./components/Drawers').then((m) => ({ default: m.TrainDrawer })));
 const LineDrawer = lazy(() => import('./components/Drawers').then((m) => ({ default: m.LineDrawer })));
+
+const DEFAULT_LAYER_ORDER: TrainClass[] = ['P', 'C', 'D', 'G']; // first = drawn on top
+
+function normalizeLayerOrder(v: unknown): TrainClass[] {
+  if (Array.isArray(v) && v.length === 4 && CLASS_KEYS.every((c) => v.includes(c))) return v as TrainClass[];
+  return DEFAULT_LAYER_ORDER;
+}
 
 const PIN_COLORS = ['#ff6b6b', '#ffd43b', '#51cf66', '#38bdf8', '#b197fc', '#ff922b', '#f783ac'];
 const OVERLAY_COLORS = ['#38bdf8', '#f472b6', '#facc15', '#4ade80', '#fb923c', '#a78bfa'];
@@ -119,6 +126,9 @@ export default function App() {
     C: false,
     P: true,
   });
+  const [layerOrder, setLayerOrder] = useState<TrainClass[]>(() =>
+    normalizeLayerOrder(lsRead<unknown>('railmap.layerOrder', DEFAULT_LAYER_ORDER)),
+  );
   const [minDep, setMinDep] = useState(0);
 
   const [fromIdx, setFromIdx] = useState<number | null>(null);
@@ -164,6 +174,10 @@ export default function App() {
   }, []);
 
   // ---------- persistence / theme ----------
+  useEffect(() => {
+    lsWrite('railmap.layerOrder', layerOrder);
+  }, [layerOrder]);
+
   useEffect(() => {
     lsWrite('railmap.theme', theme);
     document.documentElement.dataset.theme = theme;
@@ -424,8 +438,36 @@ export default function App() {
 
   const toggleClass = (c: TrainClass) => setVisibleClasses((prev) => ({ ...prev, [c]: !prev[c] }));
 
+  const moveLayer = (c: TrainClass, dir: -1 | 1) => {
+    setLayerOrder((prev) => {
+      const i = prev.indexOf(c);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= prev.length) return prev;
+      const next = [...prev];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+  };
+
+  const reorderLayers = (next: TrainClass[]) => {
+    setLayerOrder(normalizeLayerOrder(next));
+  };
+
+  const applyPreset = (kind: 'cheap' | 'fast' | 'all') => {
+    if (kind === 'cheap') {
+      setVisibleClasses({ G: false, D: false, C: false, P: true });
+      setLayerOrder(['P', 'C', 'D', 'G']);
+    } else if (kind === 'fast') {
+      setVisibleClasses({ G: true, D: true, C: true, P: true });
+      setLayerOrder(['G', 'D', 'C', 'P']);
+    } else {
+      setVisibleClasses({ G: true, D: true, C: true, P: true });
+    }
+  };
+
   const resetFilters = () => {
     setVisibleClasses({ G: false, D: false, C: false, P: true });
+    setLayerOrder(DEFAULT_LAYER_ORDER);
     setMinDep(0);
   };
 
@@ -504,6 +546,7 @@ export default function App() {
           ds={ds}
           theme={theme}
           visibleClasses={visibleClasses}
+          layerOrder={layerOrder}
           minDep={minDep}
           focus={focus}
           markers={markers}
@@ -517,8 +560,8 @@ export default function App() {
         />
       </Suspense>
 
-      <div className="class-bar" role="group" aria-label="地图显示的车次类型">
-        {CLASS_UI_ORDER.map((c) => {
+      <div className="class-bar" role="group" aria-label="地图显示的车次类型（顺序与筛选面板的叠放顺序一致）">
+        {layerOrder.map((c) => {
           const on = visibleClasses[c];
           return (
             <button
@@ -625,8 +668,11 @@ export default function App() {
               <FilterPanel
                 ds={ds}
                 visibleClasses={visibleClasses}
+                layerOrder={layerOrder}
                 onToggleClass={toggleClass}
-                onSetClasses={setVisibleClasses}
+                onMoveLayer={moveLayer}
+                onReorderLayers={reorderLayers}
+                onPreset={applyPreset}
                 minDep={minDep}
                 onMinDep={setMinDep}
                 onReset={resetFilters}

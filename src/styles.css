@@ -829,23 +829,68 @@ select {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  margin-bottom: 14px;
 }
 .filter-chip {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 10px;
   border-radius: 11px;
   border: 1px solid var(--border);
   background: var(--card);
-  text-align: left;
   transition: opacity 0.15s ease, border-color 0.15s ease, background 0.15s ease;
   opacity: 0.62;
+  cursor: default;
 }
 .filter-chip.is-on {
   opacity: 1;
   border-color: var(--border-strong);
   background: var(--card-hover);
+}
+.filter-chip.is-dragging {
+  cursor: grabbing;
+  border-color: var(--accent);
+  background: var(--card-hover);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--accent);
+  transition: none;
+}
+.chip-grip {
+  flex-shrink: 0;
+  width: 28px;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+  border-radius: 10px 0 0 10px;
+  user-select: none;
+  -webkit-user-select: none;
+  background: var(--card-hover);
+  border-right: 1px solid var(--border);
+}
+.chip-grip:hover,
+.chip-grip:focus-visible {
+  color: var(--accent);
+  background: var(--accent-soft);
+  outline: none;
+}
+.chip-grip:active {
+  cursor: grabbing;
+}
+.chip-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px 9px 0;
+  background: transparent;
+  border: 0;
+  text-align: left;
 }
 .chip-dot {
   width: 11px;
@@ -888,8 +933,8 @@ select {
 }
 .preset-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
   margin-bottom: 10px;
 }
 .preset-btn {

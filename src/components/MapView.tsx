@@ -121,6 +121,7 @@ interface Props {
   ds: Dataset;
   theme: Theme;
   visibleClasses: Record<TrainClass, boolean>;
+  layerOrder: TrainClass[]; // first = drawn on top
   minDep: number;
   focus: MapFocus;
   markers: CustomMarker[];
@@ -190,7 +191,7 @@ function computeFocusFeatures(ds: Dataset, focus: MapFocus): { line: any; statio
 }
 
 const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
-  const { ds, theme, visibleClasses, minDep, focus, markers, overlays, addMode } = props;
+  const { ds, theme, visibleClasses, layerOrder, minDep, focus, markers, overlays, addMode } = props;
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerObjsRef = useRef<Map<string, maplibregl.Marker>>(new Map());
@@ -212,6 +213,8 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
   addModeRef.current = addMode;
   const dsRef = useRef(ds);
   dsRef.current = ds;
+  const layerOrderRef = useRef(layerOrder);
+  layerOrderRef.current = layerOrder;
   const cbRef = useRef({
     onSelectStation: props.onSelectStation,
     onSelectTrain: props.onSelectTrain,
@@ -332,13 +335,13 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     };
 
     // ---- rail lines, one layer per class ----
-    // P (普速) is the base network: visible from the national view and drawn last (on top).
-    // Fast classes appear when enabled and start showing at slightly higher zoom levels.
+    // layerOrder[0] is the topmost layer, so add in reverse. Users can reorder
+    // these in the filter panel; the effect below re-applies it on change.
     const lineMinZoom: Record<TrainClass, number> = { G: 2.8, D: 3.0, C: 3.4, P: 2.4 };
     // thicker line = more daily trains on that path (`n` = number of trips)
     const fw = (base: number, step: number) =>
       ['+', ['*', ['min', ['coalesce', ['get', 'n'], 1], 20], step], base];
-    for (const c of CLASS_KEYS) {
+    for (const c of [...layerOrderRef.current].reverse()) {
       const widths = c === 'P' ? [0.85, 1.3, 2.0, 3.0, 4.2] : [0.6, 0.95, 1.6, 2.6, 3.8];
       add({
         id: `rail-${c}`,
@@ -648,6 +651,18 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     applyFocus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ds.shapes]);
+
+  // ---------- user-controlled layer stacking ----------
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map?.getStyle() || !map.getLayer('user-fill')) return;
+    // Move bottom-to-top so the final order matches layerOrder[0] on top.
+    for (const c of [...layerOrder].reverse()) {
+      const id = `rail-${c}`;
+      if (map.getLayer(id)) map.moveLayer(id, 'user-fill');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layerOrder]);
 
   // ---------- theme switch ----------
   useEffect(() => {
