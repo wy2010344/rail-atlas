@@ -825,123 +825,22 @@ select {
    Filter panel
    -------------------------------------------------------------------------- */
 
-.chip-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-.filter-chip {
-  position: relative;
-  display: flex;
-  align-items: center;
-  border-radius: 11px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  transition: opacity 0.15s ease, border-color 0.15s ease, background 0.15s ease;
-  opacity: 0.62;
-  cursor: default;
-}
-.filter-chip.is-on {
-  opacity: 1;
-  border-color: var(--border-strong);
-  background: var(--card-hover);
-}
-.filter-chip.is-dragging {
-  cursor: grabbing;
-  border-color: var(--accent);
-  background: var(--card-hover);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--accent);
-  transition: none;
-}
-.chip-grip {
-  flex-shrink: 0;
-  width: 28px;
-  align-self: stretch;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  font-size: 15px;
-  line-height: 1;
-  cursor: grab;
-  touch-action: none;
-  border-radius: 10px 0 0 10px;
-  user-select: none;
-  -webkit-user-select: none;
-  background: var(--card-hover);
-  border-right: 1px solid var(--border);
-}
-.chip-grip:hover,
-.chip-grip:focus-visible {
-  color: var(--accent);
-  background: var(--accent-soft);
-  outline: none;
-}
-.chip-grip:active {
-  cursor: grabbing;
-}
-.chip-toggle {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 10px 9px 0;
-  background: transparent;
-  border: 0;
-  text-align: left;
-}
-.chip-dot {
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.filter-chip:not(.is-on) .chip-dot {
-  opacity: 0.35;
-}
-.chip-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.chip-name {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text);
-}
-.chip-sub {
-  font-size: 10.5px;
-  color: var(--faint);
-}
-.chip-state {
-  flex-shrink: 0;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  font-size: 10.5px;
-  color: var(--muted);
-}
-.filter-chip.is-on .chip-state {
-  background: var(--accent-soft);
-  border-color: transparent;
-  color: var(--accent);
-  font-weight: 700;
-}
-.preset-row {
+/* Class layers: presets + a stack list (top = drawn above, drag the left grip to reorder) */
+.preset-seg {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-  margin-bottom: 10px;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  margin-bottom: -2px;
 }
 .preset-btn {
-  height: 32px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--card);
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
@@ -949,13 +848,180 @@ select {
 }
 .preset-btn:hover {
   color: var(--text);
-  background: var(--card-hover);
 }
 .preset-btn.is-on {
-  border-color: transparent;
-  background: var(--accent-soft);
+  background: var(--panel-solid);
+  border-color: var(--border);
   color: var(--accent);
   font-weight: 700;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+}
+
+.layer-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.layer-order-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+.layer-order-head span:first-child {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--text-2);
+}
+.layer-list {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.layer-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  transition: background 0.15s ease;
+}
+.layer-row + .layer-row {
+  border-top: 1px solid var(--border);
+}
+.layer-row:first-child {
+  border-radius: 11px 11px 0 0;
+}
+.layer-row:last-child {
+  border-radius: 0 0 11px 11px;
+}
+.layer-row:hover {
+  background: var(--card-hover);
+}
+.layer-row.is-dragging {
+  border-radius: 11px;
+  background: var(--panel-solid);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--accent);
+  border-top-color: transparent;
+  transition: none;
+  cursor: grabbing;
+}
+.layer-grip {
+  flex-shrink: 0;
+  width: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--faint);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  border-radius: 11px 0 0 11px;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.layer-grip:hover,
+.layer-grip:focus-visible {
+  color: var(--accent);
+  background: var(--accent-soft);
+  outline: none;
+}
+.layer-grip:active {
+  cursor: grabbing;
+}
+.layer-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px 9px 0;
+  background: transparent;
+  border: 0;
+  text-align: left;
+}
+.layer-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--cls);
+  opacity: 0.4;
+  transition: opacity 0.15s ease;
+}
+.layer-row.is-on .layer-dot {
+  opacity: 1;
+}
+.layer-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.layer-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 0.15s ease;
+}
+.layer-sub {
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.layer-row.is-on .layer-name {
+  color: var(--text);
+}
+.layer-row.is-on .layer-sub {
+  color: var(--muted);
+}
+.layer-count {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.layer-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 30px;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+  transition: background 0.18s ease;
+}
+.layer-switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-2);
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+.layer-row.is-on .layer-switch {
+  background: var(--cls);
+}
+.layer-row.is-on .layer-switch i {
+  transform: translateX(12px);
+  background: #fff;
+}
+@media (pointer: coarse) {
+  .layer-grip {
+    width: 36px;
+  }
 }
 
 .radio-list {
