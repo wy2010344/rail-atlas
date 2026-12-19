@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibregl from 'maplibre-gl';
 import type { CustomMarker, CustomOverlay, Dataset, MapFocus, Station, Theme, TrainClass } from '../types';
 import { CLASS_KEYS } from '../lib/data';
@@ -634,6 +635,19 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ---------- shapes arrive after the first paint ----------
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map?.getStyle()) return;
+    const src = map.getSource('shapes') as maplibregl.GeoJSONSource | undefined;
+    // setupLayers may not have run yet (style still loading); in that case it
+    // will read dsRef.current.shapes directly and this effect is a no-op.
+    src?.setData(ds.shapes);
+    applyFilters();
+    applyFocus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ds.shapes]);
 
   // ---------- theme switch ----------
   useEffect(() => {

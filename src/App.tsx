@@ -1,11 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import MapView, { type MapHandle } from './components/MapView';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { MapHandle } from './components/MapView';
 import SearchBox from './components/SearchBox';
-import ExplorePanel from './components/ExplorePanel';
-import FilterPanel from './components/FilterPanel';
-import JourneyPanel from './components/JourneyPanel';
-import CustomPanel from './components/CustomPanel';
-import { LineDrawer, StationDrawer, TrainDrawer } from './components/Drawers';
 import {
   CompassIcon,
   FilterIcon,
@@ -29,6 +24,16 @@ import type {
   Theme,
   TrainClass,
 } from './types';
+
+// Heavy view code is split out of the startup bundle and loaded on demand.
+const MapView = lazy(() => import('./components/MapView'));
+const ExplorePanel = lazy(() => import('./components/ExplorePanel'));
+const FilterPanel = lazy(() => import('./components/FilterPanel'));
+const JourneyPanel = lazy(() => import('./components/JourneyPanel'));
+const CustomPanel = lazy(() => import('./components/CustomPanel'));
+const StationDrawer = lazy(() => import('./components/Drawers').then((m) => ({ default: m.StationDrawer })));
+const TrainDrawer = lazy(() => import('./components/Drawers').then((m) => ({ default: m.TrainDrawer })));
+const LineDrawer = lazy(() => import('./components/Drawers').then((m) => ({ default: m.LineDrawer })));
 
 const PIN_COLORS = ['#ff6b6b', '#ffd43b', '#51cf66', '#38bdf8', '#b197fc', '#ff922b', '#f783ac'];
 const OVERLAY_COLORS = ['#38bdf8', '#f472b6', '#facc15', '#4ade80', '#fb923c', '#a78bfa'];
@@ -137,11 +142,18 @@ export default function App() {
   // ---------- load data ----------
   useEffect(() => {
     let alive = true;
-    loadDataset((msg, pct) => {
-      if (alive) setLoad({ msg, pct });
-    })
+    let earlyShapes: any = null;
+    loadDataset(
+      (msg, pct) => {
+        if (alive) setLoad({ msg, pct });
+      },
+      (shapes) => {
+        earlyShapes = shapes;
+        if (alive) setDs((prev) => (prev ? { ...prev, shapes } : prev));
+      },
+    )
       .then((data) => {
-        if (alive) setDs(data);
+        if (alive) setDs(earlyShapes ? { ...data, shapes: earlyShapes } : data);
       })
       .catch((e) => {
         if (alive) setLoadErr(String(e?.message || e));
@@ -477,7 +489,7 @@ export default function App() {
           {loadErr ? (
             <p className="loading-err">{loadErr}。请确认通过本地服务（npm run dev 或 npm run preview）访问本站。</p>
           ) : (
-            <p className="loading-note">首次加载会读取约 19MB 的线路与时刻数据，请稍候…</p>
+            <p className="loading-note">先加载站点与时刻表，线路几何会在后台补齐…</p>
           )}
         </div>
       </div>
@@ -486,22 +498,24 @@ export default function App() {
 
   return (
     <div className={`app theme-${theme} ${drawerEl ? 'has-drawer' : ''} ${sidebarOpen ? 'has-sidebar' : ''}`}>
-      <MapView
-        ref={mapRef}
-        ds={ds}
-        theme={theme}
-        visibleClasses={visibleClasses}
-        minDep={minDep}
-        focus={focus}
-        markers={markers}
-        overlays={overlays}
-        addMode={addMode}
-        onSelectStation={(id) => openStation(id, { fly: false })}
-        onSelectTrain={openTrain}
-        onAddMarker={handleMapAddMarker}
-        onMoveMarker={moveMarker}
-        onSelectMarker={handleSelectMarker}
-      />
+      <Suspense fallback={<div className="map-loading">地图加载中…</div>}>
+        <MapView
+          ref={mapRef}
+          ds={ds}
+          theme={theme}
+          visibleClasses={visibleClasses}
+          minDep={minDep}
+          focus={focus}
+          markers={markers}
+          overlays={overlays}
+          addMode={addMode}
+          onSelectStation={(id) => openStation(id, { fly: false })}
+          onSelectTrain={openTrain}
+          onAddMarker={handleMapAddMarker}
+          onMoveMarker={moveMarker}
+          onSelectMarker={handleSelectMarker}
+        />
+      </Suspense>
 
       <div className="class-bar" role="group" aria-label="地图显示的车次类型">
         {CLASS_UI_ORDER.map((c) => {
@@ -598,6 +612,7 @@ export default function App() {
             ))}
           </nav>
           <div className="tab-content" ref={tabContentRef}>
+            <Suspense fallback={<div className="panel-loading">面板加载中…</div>}>
             {tab === 'explore' && (
               <ExplorePanel
                 ds={ds}
@@ -644,12 +659,13 @@ export default function App() {
                 onToast={showToast}
               />
             )}
+            </Suspense>
           </div>
           </aside>
         </>
       )}
 
-      {drawerEl}
+      <Suspense fallback={null}>{drawerEl}</Suspense>
 
       {addMode && (
         <div className="addmode-banner">

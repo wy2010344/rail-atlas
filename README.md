@@ -60,7 +60,7 @@ npm run build && npm run preview   # 生产构建后 http://127.0.0.1:4173
 ```
 
 > 数据文件在 `public/data/`（约 20MB），必须通过 HTTP 服务访问，不能直接双击 `index.html`。
-> 首次打开会加载约 24MB 的线路与时刻 JSON，底图矢量瓦片来自 `tiles.openfreemap.org`，需要联网。
+> 首次打开先加载约 4MB 的站点与时刻表（页面即可交互），23MB 的线路径路几何在首屏后异步补齐；底图矢量瓦片来自 `tiles.openfreemap.org`，需要联网。
 
 ## 安装到手机（PWA）与离线
 
@@ -70,8 +70,8 @@ npm run build && npm run preview   # 生产构建后 http://127.0.0.1:4173
 - **iOS Safari**：点顶栏的安装图标会提示「分享 → 添加到主屏幕」；按提示操作后从主屏图标打开，即可以独立窗口运行。
   - 主屏快捷方式（长按图标）可直接打开「行程查询」`./?tab=journey` 或「自定义标记」`./?tab=custom`。
   - 通过 `?tab=...` 打开时，窄屏也会自动展开对应面板。
-- **离线能力**：`public/sw.js` 会缓存应用壳（HTML/JS/CSS/图标/manifest）、全部铁路数据（约 20MB）与已浏览区域的底图样式/字体/精灵/瓦片（瓦片最多 450 张，超出按最早缓存淘汰）。首次联网打开并再加载一次（或安装后从主屏图标打开一次）后，断网仍可查看线路、车站、时刻表与行程查询；底图背景未缓存时会显示为纯色，但铁路线与交互不受影响。
-- **注意**：Service Worker 只在线上生产域名注册；`localhost / 127.0.0.1`（包括 `npm run preview`）下不注册，并会自动注销已有 worker、清掉旧缓存，避免本地预览看到过期数据。更新站点后刷新一次即可让新版本接管，缓存版本号在 `public/sw.js` 顶部 `VERSION`。
+- **离线能力**：PWA 由标准的 `vite-plugin-pwa`（injectManifest）+ Workbox 驱动。`src/sw.ts` 用 Workbox 策略预缓存带哈希的应用壳（HTML/JS/CSS/图标/manifest），数据文件走 stale-while-revalidate，底图样式/字体/精灵走后台更新，矢量瓦片 cache-first 且最多 450 张（LRU 淘汰）。首次联网打开并再加载一次（或安装后从主屏图标打开一次）后，断网仍可查看线路、车站、时刻表与行程查询；底图背景未缓存时会显示为纯色，但铁路线与交互不受影响。
+- **注意**：Service Worker 只在线上生产域名注册；`localhost / 127.0.0.1`（包括 `npm run preview`）下不注册，并会自动注销已有 worker、清掉旧缓存，避免本地预览看到过期数据。应用壳更新由 Workbox 按内容哈希自动接管（不再需要手改版本号）；旧版手写 worker 的 `*-vN` 缓存会在新 worker 激活时清理。
 
 ## 线上部署
 
@@ -125,7 +125,6 @@ railmap/
 │  │  ├─ lines.json           # 759 条命名线路目录
 │  │  └─ meta.json            # 快照信息、统计、署名
 │  ├─ manifest.webmanifest    # PWA 清单（名称、图标、快捷方式）
-│  ├─ sw.js                   # Service Worker：应用壳/数据/底图缓存
 │  └─ icons/                  # 192/512/180/maskable 图标与 SVG 源
 ├─ scripts/
 │  ├─ build_data.mjs          # 数据管道（Node/JS）
@@ -138,6 +137,7 @@ railmap/
 │  ├─ App.tsx                 # 全局状态、布局、各面板编排
 │  ├─ types.ts                # 领域类型
 │  ├─ styles.css              # 手写主题（CSS 变量 + 组件样式 + 响应式）
+│  ├─ sw.ts                   # Service Worker 源码（Workbox 策略，构建为 dist/sw.js）
 │  ├─ lib/
 │  │  ├─ data.ts              # 数据加载/索引、搜索、格式化、颜色与文案
 │  │  └─ journey.ts           # 直达 + 一次换乘算法
@@ -169,7 +169,7 @@ railmap/
 | 自定义标记颜色、图钉样式 | `src/App.tsx` → `PIN_COLORS`；`src/styles.css` → `.rm-pin` |
 | 搜索排序规则 | `src/lib/data.ts` → `stationSearch()`、`searchTrains()`、`searchLines()` |
 | PWA 应用名、主题色、快捷方式 | `public/manifest.webmanifest`；`index.html` 的 `theme-color` 与 Apple meta；主题色动态值在 `src/App.tsx` 的 theme effect |
-| PWA 图标、离线缓存策略/瓦片数量 | `public/icons/`（`icon.svg` 为源，另含 192/512/apple-touch/maskable PNG）、`src/main.tsx` 注册、`public/sw.js`（`VERSION`、`MAX_TILES`、各 `fetch` 分支） |
+| PWA 图标、离线缓存策略/瓦片数量 | `public/icons/`（`icon.svg` 为源，另含 192/512/apple-touch/maskable PNG）、`src/main.tsx`（`registerSW` 注册）、`src/sw.ts`（Workbox 各路由策略、瓦片上限 450）、`vite.config.ts`（`VitePWA` 配置） |
 | 移动端安全区、触控尺寸、抽屉吸顶 | `src/styles.css` 的 `--safe-*` / `--topbar-h`、`@media (max-width: 900px)` 与 `@media (pointer: coarse)`；窄屏选站后收起侧栏在 `src/App.tsx` 的 `openStation/openTrain/openLine` |
 
 ## 数据与许可

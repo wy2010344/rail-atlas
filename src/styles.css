@@ -122,7 +122,9 @@ select {
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
-.map-root {
+/* MapLibre's lazily-loaded CSS sets .maplibregl-map { position: relative };
+   keep this more specific so the container still fills the fixed .app. */
+.app .map-root {
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -2416,4 +2418,23 @@ select {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* Code-split loading placeholders (map / panels arrive after the shell). */
+.map-loading,
+.panel-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 120px;
+  color: var(--text-dim, #8b97aa);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+.map-loading {
+  position: absolute;
+  inset: 0;
+  background: var(--bg, #0b1220);
 }

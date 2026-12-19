@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import 'maplibre-gl/dist/maplibre-gl.css';
+import { registerSW } from 'virtual:pwa-register';
 import './styles.css';
 import App from './App';
 
@@ -32,10 +32,13 @@ if ('serviceWorker' in navigator) {
     });
   } else if (import.meta.env.PROD) {
     window.addEventListener('load', () => {
-      const swUrl = new URL('sw.js', document.baseURI).href;
-      const scope = new URL('./', document.baseURI).href;
-      navigator.serviceWorker.register(swUrl, { scope }).catch((err) => {
-        console.warn('Service worker registration failed:', err);
+      registerSW({
+        immediate: true,
+        // registerType: 'autoUpdate' in vite.config.ts makes Workbox skip
+        // waiting and reload the page once the new precache is active.
+        onRegisterError(err) {
+          console.warn('Service worker registration failed:', err);
+        },
       });
     });
   }

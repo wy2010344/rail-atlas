@@ -23,14 +23,18 @@ async function getJSON<T>(name: string): Promise<T> {
   return (await r.json()) as T;
 }
 
-export async function loadDataset(onProgress?: (msg: string, pct: number) => void): Promise<Dataset> {
-  onProgress?.('读取数据快照…', 8);
-  const [meta, stationsRaw, linesRaw, timetable, shapesRaw] = await Promise.all([
+export async function loadDataset(
+  onProgress?: (msg: string, pct: number) => void,
+  onShapes?: (shapes: any) => void,
+): Promise<Dataset> {
+  // Core data (~4MB) is enough for the first render. The 23MB shapes file is
+  // fetched after the app shell is on screen so it cannot block startup.
+  onProgress?.('读取站点与时刻表…', 8);
+  const [meta, stationsRaw, linesRaw, timetable] = await Promise.all([
     getJSON<Meta>('meta.json'),
     getJSON<any>('stations.geojson'),
     getJSON<RailLine[]>('lines.json'),
     getJSON<Timetable>('trips.json'),
-    getJSON<any>('shapes.geojson'),
   ]);
   onProgress?.('建立站点与车次索引…', 70);
 
@@ -97,7 +101,7 @@ export async function loadDataset(onProgress?: (msg: string, pct: number) => voi
 
   onProgress?.('完成', 100);
 
-  return {
+  const dataset: Dataset = {
     meta,
     stations,
     stationById,
@@ -110,8 +114,22 @@ export async function loadDataset(onProgress?: (msg: string, pct: number) => voi
     lines: linesRaw,
     provinces: Array.from(provinces).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN')),
     calendars: timetable.cal,
-    shapes: shapesRaw,
+    shapes: { type: 'FeatureCollection', features: [] },
   };
+
+  // Fetch the large geometry file only when the browser is idle. The caller
+  // patches it into the live dataset, so the map gains lines without a reload.
+  if (onShapes) {
+    const fetchShapes = () => {
+      getJSON<any>('shapes.geojson')
+        .then(onShapes)
+        .catch((e) => console.warn('线路径路加载失败:', e));
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(fetchShapes, { timeout: 1200 });
+    else setTimeout(fetchShapes, 0);
+  }
+
+  return dataset;
 }
 
 export function fmtTime(min: number): string {
