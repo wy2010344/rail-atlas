@@ -18,11 +18,16 @@ interface Props {
   onOpenStation: (st: Station) => void;
   onOpenLine: (name: string) => void;
   onResetView: () => void;
+  labMode: boolean;
+  onToggleLab: () => void;
+  liveOn: boolean;
+  onToggleLive: () => void;
 }
 
-export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetView }: Props) {
+export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetView, labMode, onToggleLab, liveOn, onToggleLive }: Props) {
   const [lineQ, setLineQ] = useState('');
   const [prov, setProv] = useState('');
+  const [labOpen, setLabOpen] = useState(false);
 
   const hubs = useMemo(() => [...ds.stations].sort((a, b) => b.dep - a.dep).slice(0, 12), [ds]);
 
@@ -271,6 +276,27 @@ export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetVie
           <div key={a}>· {a}</div>
         ))}
         <div>· 本工具仅供个人学习与出行参考，不保证数据时效与准确，请以 12306 为准。</div>
+        <button className="lab-entry" onClick={() => setLabOpen((v) => !v)} aria-expanded={labOpen}>
+          · 关于本工具
+        </button>
+        {labOpen && (
+          <div className="lab-panel">
+            <p>
+              这是一个<strong>铁路可视化与出行规划</strong>工具：用图定时刻表展示线路、车站与径路，帮你比较车次与换乘方案。
+              数据为静态快照，不含余票、实时票价与晚点，也不能代为购票；实际出行请以 12306 为准。
+            </p>
+            <button className={`lab-toggle ${labMode ? 'is-on' : ''}`} onClick={onToggleLab} aria-pressed={labMode}>
+              <span className="lab-switch" />
+              开发者模式
+            </button>
+            {labMode && (
+              <button className={`lab-toggle ${liveOn ? 'is-on' : ''}`} onClick={onToggleLive} aria-pressed={liveOn}>
+                <span className="lab-switch" />
+                实时列车视图（按图定时刻推算的在途列车，非实时定位）
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

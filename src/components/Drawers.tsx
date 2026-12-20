@@ -29,6 +29,7 @@ export function StationDrawer({
   onSetFrom,
   onSetTo,
   onAddPin,
+  labMode,
 }: {
   ds: Dataset;
   station: Station;
@@ -38,6 +39,7 @@ export function StationDrawer({
   onSetFrom: (st: Station) => void;
   onSetTo: (st: Station) => void;
   onAddPin: (st: Station) => void;
+  labMode: boolean;
 }) {
   const [limit, setLimit] = useState(40);
   const [view, setView] = useState<'list' | 'board'>('list');
@@ -55,6 +57,10 @@ export function StationDrawer({
     () => (day ? allEntries.filter((e) => tripServesOn(ds, ds.trips[e.t], day, e.dep)) : allEntries),
     [allEntries, ds, day],
   );
+
+  useEffect(() => {
+    if (!labMode && view === 'board') setView('list');
+  }, [labMode, view]);
 
   useEffect(() => {
     if (view !== 'board') return;
@@ -139,14 +145,16 @@ export function StationDrawer({
             {day ? `${entries.length} 班开行 · 图定 ${allEntries.length}` : `${entries.length} 班图定列车`}
           </span>
         </div>
-        <div className="view-seg" role="group" aria-label="时刻表视图">
-          <button className={view === 'list' ? 'is-on' : ''} onClick={() => setView('list')} aria-pressed={view === 'list'}>
-            列表
-          </button>
-          <button className={view === 'board' ? 'is-on' : ''} onClick={() => setView('board')} aria-pressed={view === 'board'}>
-            车站大屏
-          </button>
-        </div>
+        {labMode && (
+          <div className="view-seg" role="group" aria-label="时刻表视图">
+            <button className={view === 'list' ? 'is-on' : ''} onClick={() => setView('list')} aria-pressed={view === 'list'}>
+              列表
+            </button>
+            <button className={view === 'board' ? 'is-on' : ''} onClick={() => setView('board')} aria-pressed={view === 'board'}>
+              车站大屏
+            </button>
+          </div>
+        )}
         <div className="dep-date-row">
           <input
             className="date-input"
@@ -170,7 +178,7 @@ export function StationDrawer({
           )}
         </div>
         {entries.length === 0 && <div className="empty-hint">所选日期该站没有图定列车开行。</div>}
-        {view === 'board' ? (
+        {labMode && view === 'board' ? (
           <div className="board-screen">
             <div className="board-head">
               <span>车次</span>
@@ -239,12 +247,14 @@ export function TrainDrawer({
   onClose,
   onOpenStation,
   onPlayhead,
+  labMode,
 }: {
   ds: Dataset;
   tripIdx: number;
   onClose: () => void;
   onOpenStation: (id: string) => void;
   onPlayhead?: (pos: { lon: number; lat: number } | null) => void;
+  labMode: boolean;
 }) {
   const trip: Trip | undefined = ds.trips[tripIdx];
   const [simTick, setSimTick] = useState(0);
@@ -293,7 +303,7 @@ export function TrainDrawer({
   const speed = speedChoices[speedIdx]?.rate ?? duration / 12;
 
   useEffect(() => {
-    if (!playing || !trip) return;
+    if (!playing || !trip || !labMode) return;
     let last = performance.now();
     let raf = 0;
     const step = (now: number) => {
@@ -311,17 +321,17 @@ export function TrainDrawer({
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [playing, speed, trip, firstDep, lastArr]);
+  }, [playing, speed, trip, firstDep, lastArr, labMode]);
 
   useEffect(() => {
     if (!trip || !onPlayhead) return;
-    if (minute == null) {
+    if (!labMode || minute == null) {
       onPlayhead(null);
       return;
     }
     const pos = positionAt(ds, trip, profile, minute);
     onPlayhead(pos ? { lon: pos.lon, lat: pos.lat } : null);
-  }, [ds, trip, profile, minute, onPlayhead]);
+  }, [ds, trip, profile, minute, onPlayhead, labMode]);
 
   useEffect(
     () => () => {
@@ -370,7 +380,7 @@ export function TrainDrawer({
         开行日期：{tripCalendarText(ds, trip)}（快照 {ds.meta.feed_version}）
       </div>
 
-      <div className="drawer-block sim-block">
+      {labMode && <div className="drawer-block sim-block">
         <div className="block-head">
           <span>运行模拟</span>
           <span className="block-sub">
@@ -441,7 +451,7 @@ export function TrainDrawer({
             })()
           )}
         </div>
-      </div>
+      </div>}
 
       <div className="drawer-block">
         <div className="block-head stop-head">

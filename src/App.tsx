@@ -217,12 +217,21 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [searchFocusKey, setSearchFocusKey] = useState(0);
 
+  // Experimental / demo views (live trains, motion playback, station board).
+  // Hidden behind a deep entry: the app is a visualization + planning tool, not a real-time tracker.
+  const [labMode, setLabMode] = useState<boolean>(() => lsRead('railmap.lab', false));
+
   // "running now" mode: dots of trains in motion at the chosen minute of today
   const [liveOn, setLiveOn] = useState(false);
   const [liveMin, setLiveMin] = useState<number>(() => minuteOfNow());
   const [liveDay, setLiveDay] = useState<string>(() => dateKeyOf(new Date()));
   const [liveFollow, setLiveFollow] = useState(true);
   const [shapesRev, setShapesRev] = useState(0);
+
+  useEffect(() => {
+    lsWrite('railmap.lab', labMode);
+    if (!labMode) setLiveOn(false);
+  }, [labMode]);
 
   const mapRef = useRef<MapHandle>(null);
   const tabContentRef = useRef<HTMLDivElement>(null);
@@ -759,6 +768,7 @@ export default function App() {
           onSetFrom={(s) => setStationAsEndpoint(s, 'from')}
           onSetTo={(s) => setStationAsEndpoint(s, 'to')}
           onAddPin={(s) => addMarkerAt(s.lon, s.lat, s.name)}
+          labMode={labMode}
         />
       );
     }
@@ -771,6 +781,7 @@ export default function App() {
           onClose={closeDrawer}
           onOpenStation={(id) => openStation(id)}
           onPlayhead={handlePlayhead}
+          labMode={labMode}
         />
       );
     }
@@ -786,7 +797,7 @@ export default function App() {
         onOpenLine={openLine}
       />
     );
-  }, [ds, drawer, closeDrawer, openTrain, openLine, openStation, addMarkerAt, setStationAsEndpoint, handlePlayhead]);
+  }, [ds, drawer, closeDrawer, openTrain, openLine, openStation, addMarkerAt, setStationAsEndpoint, handlePlayhead, labMode]);
 
   // ---------- loading screen ----------
   if (!ds) {
@@ -825,7 +836,7 @@ export default function App() {
           markers={markers}
           overlays={overlays}
           addMode={addMode}
-          liveTrains={liveOn ? liveTrains : null}
+          liveTrains={labMode && liveOn ? liveTrains : null}
           initialView={initialViewRef.current}
           onViewChange={handleViewChange}
           onSelectStation={(id) => openStation(id, { fly: false })}
@@ -855,16 +866,18 @@ export default function App() {
         })}
       </div>
 
-      <LiveBar
-        on={liveOn}
-        minute={liveMin}
-        following={liveFollow}
-        counts={liveCounts}
-        visibleClasses={visibleClasses}
-        onToggle={toggleLive}
-        onScrub={scrubLive}
-        onNow={liveNow}
-      />
+      {labMode && (
+        <LiveBar
+          on={liveOn}
+          minute={liveMin}
+          following={liveFollow}
+          counts={liveCounts}
+          visibleClasses={visibleClasses}
+          onToggle={toggleLive}
+          onScrub={scrubLive}
+          onNow={liveNow}
+        />
+      )}
 
       <header className="topbar">
         <button
@@ -951,6 +964,10 @@ export default function App() {
                 onOpenStation={(st) => openStation(st)}
                 onOpenLine={openLine}
                 onResetView={() => mapRef.current?.resetView()}
+                labMode={labMode}
+                onToggleLab={() => setLabMode((v) => !v)}
+                liveOn={liveOn}
+                onToggleLive={toggleLive}
               />
             )}
             {tab === 'filter' && (
