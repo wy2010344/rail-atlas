@@ -24,9 +24,9 @@ function fmtMinute(m: number): string {
 export default function LiveBar({ on, minute, following, counts, visibleClasses, onToggle, onScrub, onNow }: Props) {
   if (!on) {
     return (
-      <button className="live-bar live-off" onClick={onToggle} title="显示此刻正在运行的列车">
+      <button className="live-bar live-off" onClick={onToggle} title="显示按图定时刻推算的在途列车（非实时定位）">
         <span className="live-pulse" />
-        <span>此刻在线</span>
+        <span>在途推演</span>
       </button>
     );
   }
@@ -35,20 +35,20 @@ export default function LiveBar({ on, minute, following, counts, visibleClasses,
   const shown = CLASS_KEYS.filter((c) => visibleClasses[c]);
 
   return (
-    <div className="live-bar live-on" role="group" aria-label="实时在线列车">
+    <div className="live-bar live-on" role="group" aria-label="图定时刻在途列车推演（非实时定位）">
       <div className="live-head">
-        <button className="live-toggle" onClick={onToggle} title="关闭实时模式" aria-label="关闭实时模式">
+        <button className="live-toggle" onClick={onToggle} title="关闭图定推演" aria-label="关闭图定推演">
           <span className="live-pulse" />
         </button>
-        <span className="live-title">{following ? '此刻' : '回放'}</span>
+        <span className="live-title">{following ? '此刻推演' : '时刻回放'}</span>
         <span className="live-time">{fmtMinute(minute)}</span>
         {!following && (
           <button className="live-now" onClick={onNow} title="回到当前时刻并继续跟随">
             回到此刻
           </button>
         )}
-        <span className="live-count">
-          在途 <b>{total}</b> 趟
+        <span className="live-count" title="按图定时刻推算，非实时定位">
+          推算在途 <b>{total}</b> 趟
         </span>
       </div>
       <input

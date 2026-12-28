@@ -2,10 +2,12 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { MapHandle } from './components/MapView';
 import SearchBox from './components/SearchBox';
 import LiveBar from './components/LiveBar';
+import NoticeDialog from './components/NoticeDialog';
 import {
   CompassIcon,
   FilterIcon,
   InstallIcon,
+  InfoIcon,
   LayersIcon,
   MoonIcon,
   PanelIcon,
@@ -216,6 +218,7 @@ export default function App() {
   const [addMode, setAddMode] = useState(false);
   const [toast, setToast] = useState('');
   const [searchFocusKey, setSearchFocusKey] = useState(0);
+  const [noticeOpen, setNoticeOpen] = useState(false);
 
   // Experimental / demo views (live trains, motion playback, station board).
   // Hidden behind a deep entry: the app is a visualization + planning tool, not a real-time tracker.
@@ -509,6 +512,7 @@ export default function App() {
   // ---------- keyboard ----------
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (noticeOpen) return;
       const target = e.target as HTMLElement | null;
       const typing =
         Boolean(target) &&
@@ -529,7 +533,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [drawer, addMode]);
+  }, [drawer, addMode, noticeOpen]);
 
   // ---------- navigation handlers ----------
   const openStation = useCallback(
@@ -907,6 +911,16 @@ export default function App() {
         />
 
         <div className="topbar-actions">
+          <button
+            className="top-btn notice-btn"
+            onClick={() => setNoticeOpen(true)}
+            title="查看使用边界、数据来源与隐私说明"
+            aria-label="使用须知"
+            aria-haspopup="dialog"
+          >
+            <InfoIcon size={16} />
+            <span className="top-btn-label">使用须知</span>
+          </button>
           {canInstall && (
             <button
               className="top-btn install-btn"
@@ -968,6 +982,7 @@ export default function App() {
                 onToggleLab={() => setLabMode((v) => !v)}
                 liveOn={liveOn}
                 onToggleLive={toggleLive}
+                onOpenNotice={() => setNoticeOpen(true)}
               />
             )}
             {tab === 'filter' && (
@@ -1031,6 +1046,15 @@ export default function App() {
       )}
 
       {toast && <div className="toast">{toast}</div>}
+
+      {ds && (
+        <NoticeDialog
+          open={noticeOpen}
+          onClose={() => setNoticeOpen(false)}
+          feedVersion={ds.meta.feed_version}
+          attribution={ds.meta.attribution}
+        />
+      )}
     </div>
   );
 }

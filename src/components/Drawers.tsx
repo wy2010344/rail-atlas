@@ -204,7 +204,7 @@ export function StationDrawer({
                 </button>
               );
             })}
-            <div className="board-foot">按当前时刻滚动 · {fmtTime(nowMin)} 更新</div>
+            <div className="board-foot">按图定时刻滚动 · {fmtTime(nowMin)} 更新 · 非实时状态</div>
           </div>
         ) : (
         <div className="dep-list">
@@ -232,7 +232,9 @@ export function StationDrawer({
         </div>
         )}
       </div>
-      <div className="drawer-foot">时刻表为 {ds.meta.feed_version} 快照的图定计划，不区分开行日期。</div>
+      <div className="drawer-foot">
+        时刻表为 {ds.meta.feed_version} 快照的图定计划{day ? '，已按所选日期过滤' : '，当前显示图定全部车次'}；不含余票与晚点，实际开行请以 12306 为准。
+      </div>
     </aside>
   );
 }
@@ -529,7 +531,7 @@ export function TrainDrawer({
         )}
       </div>
       <div className="drawer-foot">
-        点击任意停站可查看该站详情与发车时刻。本车次图定时刻仅供参考，请以 12306 实际开行为准。
+        点击任意停站可查看该站详情与发车时刻。本车次图定时刻与径路仅供规划参考（部分径路可能为推算），请以 12306 实际开行为准。
       </div>
     </aside>
   );

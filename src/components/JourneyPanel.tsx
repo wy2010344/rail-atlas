@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset, Station } from '../types';
 import { CLASS_META, dateKeyOf, fmtDuration, fmtTime, stationSearch } from '../lib/data';
 import { planJourney, type JourneyPref, type JourneyResult, type Leg, type TransferPlan } from '../lib/journey';
-import { ArrowRightIcon, CloseIcon, CompassIcon, SearchIcon, SwapIcon } from './Icons';
+import { ArrowRightIcon, CloseIcon, CompassIcon, InfoIcon, SearchIcon, SwapIcon } from './Icons';
 
 interface Props {
   ds: Dataset;
@@ -240,6 +240,13 @@ export default function JourneyPanel({
       <div className="panel-title-row">
         <h2 className="panel-title">行程查询</h2>
         <span className="section-sub">直达 · 一次换乘</span>
+      </div>
+
+      <div className="context-notice" role="note">
+        <InfoIcon size={15} />
+        <p>
+          <strong>图定计划，非实时信息。</strong>结果不含余票、实时票价或晚点；同城换站时间为估算。实际开行与购票请以 12306 为准。
+        </p>
       </div>
 
       <div className="journey-form">

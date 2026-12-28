@@ -22,9 +22,10 @@ interface Props {
   onToggleLab: () => void;
   liveOn: boolean;
   onToggleLive: () => void;
+  onOpenNotice: () => void;
 }
 
-export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetView, labMode, onToggleLab, liveOn, onToggleLive }: Props) {
+export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetView, labMode, onToggleLab, liveOn, onToggleLive, onOpenNotice }: Props) {
   const [lineQ, setLineQ] = useState('');
   const [prov, setProv] = useState('');
   const [labOpen, setLabOpen] = useState(false);
@@ -147,7 +148,7 @@ export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetVie
       {locStatus === 'error' && <div className="empty-hint">定位失败或浏览器不支持定位，请稍后重试。</div>}
       {!loc && locStatus === 'idle' && (
         <div className="note-card compact">
-          <p>开启定位后，按直线距离列出最近的 8 座车站及下一班车。位置只在你的设备上计算，不会上传。</p>
+          <p>开启定位后，按直线距离列出最近的 8 座车站及图定下一班车（非实时到站信息）。位置只在你的设备上计算，不会上传。</p>
         </div>
       )}
       {loc && (
@@ -160,7 +161,7 @@ export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetVie
                 <span className="nearby-sub">
                   {next ? (
                     <>
-                      下一班 <strong>{next.no}</strong> {fmtTime(next.dep)} · {next.wait < 60 ? `${next.wait} 分钟后` : `${Math.floor(next.wait / 60)} 小时后`}
+                      图定下一班 <strong>{next.no}</strong> {fmtTime(next.dep)} · {next.wait < 60 ? `${next.wait} 分钟后` : `${Math.floor(next.wait / 60)} 小时后`}
                     </>
                   ) : (
                     '今日无图定车次'
@@ -285,6 +286,7 @@ export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetVie
               这是一个<strong>铁路可视化与出行规划</strong>工具：用图定时刻表展示线路、车站与径路，帮你比较车次与换乘方案。
               数据为静态快照，不含余票、实时票价与晚点，也不能代为购票；实际出行请以 12306 为准。
             </p>
+            <button className="lab-link" onClick={onOpenNotice}>查看完整使用须知与数据说明</button>
             <button className={`lab-toggle ${labMode ? 'is-on' : ''}`} onClick={onToggleLab} aria-pressed={labMode}>
               <span className="lab-switch" />
               开发者模式
@@ -292,7 +294,7 @@ export default function ExplorePanel({ ds, onOpenStation, onOpenLine, onResetVie
             {labMode && (
               <button className={`lab-toggle ${liveOn ? 'is-on' : ''}`} onClick={onToggleLive} aria-pressed={liveOn}>
                 <span className="lab-switch" />
-                实时列车视图（按图定时刻推算的在途列车，非实时定位）
+                在途推演（按图定时刻推算的在途列车，非实时定位）
               </button>
             )}
           </div>

@@ -2836,6 +2836,202 @@ select {
 }
 
 /* --------------------------------------------------------------------------
+   Usage notice, data provenance and privacy
+   -------------------------------------------------------------------------- */
+
+.notice-btn {
+  color: var(--muted);
+}
+.context-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--accent);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--muted);
+}
+.context-notice svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--accent);
+}
+.context-notice p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.65;
+}
+.context-notice strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+.lab-link {
+  align-self: flex-start;
+  margin: 0 0 6px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px dotted var(--border-strong);
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.lab-link:hover {
+  color: var(--accent);
+}
+.notice-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: max(16px, var(--safe-top)) max(16px, var(--safe-right)) max(16px, var(--safe-bottom)) max(16px, var(--safe-left));
+  background: rgba(2, 6, 23, 0.66);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.notice-dialog {
+  width: min(680px, 100%);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--panel-solid);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.5);
+  color: var(--text);
+}
+.notice-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bar-bg);
+}
+.notice-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+.notice-icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 11px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.notice-head h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+}
+.notice-head p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.notice-body {
+  overflow: auto;
+  padding: 4px 18px 18px;
+  overscroll-behavior: contain;
+}
+.notice-section {
+  padding-top: 15px;
+}
+.notice-section + .notice-section {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.notice-section h3 {
+  margin: 0 0 7px;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.notice-section p,
+.notice-section li {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.8;
+}
+.notice-section p + p,
+.notice-section ul + p {
+  margin-top: 8px;
+}
+.notice-section ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.notice-section li + li {
+  margin-top: 4px;
+}
+.notice-section strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+.notice-section a {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+.notice-section a:hover {
+  border-bottom-color: currentColor;
+}
+.notice-sources {
+  color: var(--text-2);
+}
+.notice-foot {
+  margin: 16px 0 0;
+  padding: 10px 11px;
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--faint) !important;
+  font-size: 10.5px !important;
+  line-height: 1.7 !important;
+}
+.notice-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--bar-bg);
+}
+.notice-actions .primary-btn {
+  min-width: 96px;
+}
+@media (max-width: 600px) {
+  .notice-backdrop {
+    padding: max(8px, var(--safe-top)) max(8px, var(--safe-right)) max(8px, var(--safe-bottom)) max(8px, var(--safe-left));
+  }
+  .notice-dialog {
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    border-radius: 13px;
+  }
+  .notice-head,
+  .notice-body,
+  .notice-actions {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+}
+
+/* --------------------------------------------------------------------------
    Responsive
    -------------------------------------------------------------------------- */
 
