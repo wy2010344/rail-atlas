@@ -1710,7 +1710,7 @@ function main() {
     end: feed.feed_end_date ?? null,
     built_at: builtAt,
     stations: stationFeats.length,
-    shapes: shapeFeats.length,
+    shapes: liteFeats.length,
     shapes_est: estShapes.size,
     shapes_est_trips: nEstTrips,
     shapes_pts: keptPts,
